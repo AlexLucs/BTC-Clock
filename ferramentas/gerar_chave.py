@@ -110,9 +110,9 @@ def cabecalho_c(n, e):
     return (
         "// Gerado por gerar_chave.py. Chave PÚBLICA de assinatura das atualizações.\n"
         "// Impressão (SHA-256 do módulo, 16 primeiros dígitos): %s\n"
-        "#pragma once\n#include <stdint.h>\n\n"
-        "static const uint8_t CHAVE_PUB_N[%d] = {\n%s\n};\n"
-        "static const uint8_t CHAVE_PUB_E[3] = { %s };\n"
+        "#pragma once\n#include <stdint.h>\n#ifndef PROGMEM\n#define PROGMEM\n#endif\n\n"
+        "static const uint8_t CHAVE_PUB_N[%d] PROGMEM = {\n%s\n};\n"
+        "static const uint8_t CHAVE_PUB_E[3] PROGMEM = { %s };\n"
         "#define CHAVE_PUB_ID \"%s\"\n"
     ) % (impressao(n), len(nb), "\n".join(linhas), ", ".join("0x%02X" % x for x in eb), impressao(n))
 

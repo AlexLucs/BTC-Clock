@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BTC Clock</title><style>
+body{font-family:system-ui,sans-serif;background:#111;color:#ddd;margin:0 auto;padding:12px 16px 40px;max-width:760px}
+h1{font-size:20px;color:#f7931a;margin:0}h1 small{color:#888;font-size:13px;font-weight:normal;margin-left:6px}
+h2{font-size:15px;margin:0 0 8px;color:#f7931a}
+section{background:#181818;border:1px solid #2a2a2a;border-radius:8px;padding:10px 12px;margin:10px 0}
+.linha{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:6px 0}
+table{border-collapse:collapse;width:100%}td{padding:4px 8px;border-bottom:1px solid #2a2a2a;font-size:14px;vertical-align:top}
+td:first-child{color:#999;width:42%}.rot{display:inline-block;min-width:100px}.ok{color:#5c5}.ruim{color:#e66}.sec td{color:#f7931a;padding-top:12px;border:0}
+button,input,select,.botao{background:#222;color:#ddd;border:1px solid #444;border-radius:4px;padding:6px 10px;font-size:14px}
+button:hover,.botao:hover{background:#333}.botao{text-decoration:none;display:inline-block}
+button.destaque{background:#f7931a;color:#111;border-color:#f7931a;font-weight:600}
+input[type=number]{width:64px}.dica{color:#888;font-size:13px;margin:4px 0}
+pre{background:#000;padding:6px 8px;font-size:12px;line-height:16px;height:128px;overflow-y:auto;margin:6px 0 0;white-space:pre-wrap;box-sizing:content-box}
+#barra{position:sticky;top:0;z-index:1;background:#1d1d1d;border-color:#444}
+details summary{cursor:pointer;color:#aaa;margin-top:8px}
+#jan{display:none;position:fixed;inset:0;background:#000c;z-index:9;align-items:center;justify-content:center}
+#jan>div{background:#181818;border:1px solid #f7931a;border-radius:8px;padding:16px;max-width:420px;margin:12px}
+.bloco{border-top:1px solid #2a2a2a;padding-top:4px;margin-top:4px}.bloco:first-of-type{border:0;margin:0;padding:0}
+.pill{border-radius:14px;padding:4px 12px}.pill.on,.seg button.on{background:#3a2a10;color:#f7931a;border-color:#f7931a}.pill.off{color:#666}
+.seg{display:inline-flex}.seg button{border-radius:0;margin-left:-1px}.seg button:first-child{border-radius:4px 0 0 4px}.seg button:last-child{border-radius:0 4px 4px 0}
+.chip{font-size:12px;padding:2px 8px;border-radius:4px;background:#222;color:#aaa}.chip.p{background:#3a2a10;color:#f7931a}
+#atb{border-top:1px solid #444;margin-top:6px;padding-top:6px}#atb b{color:#f7931a}
+#jsv{font:22px monospace;width:100%;box-sizing:border-box;text-align:center;margin:10px 0;color:#f7931a}
+</style></head><body>
+<h1>BTC Clock<small id="ver"></small></h1>
+
+<section id="barra"><div class="linha">Configuração: <b id="cfg">…</b></div>
+<div class="linha"><button id="bs" onclick="salvar()">Salvar configuração</button><button onclick="padrao()">Restaurar padrão</button>
+<span id="msg"></span></div>
+<div class="dica">Tudo vale na hora; para continuar depois de reiniciar, salve (senha e Wi-Fi já são salvos na hora).</div>
+<div class="linha" id="atb" style="display:none"></div></section>
+
+<section><h2>Telas e rodízio</h2>
+<div class="bloco"><div class="linha"><b class="rot">Principal</b><label><input type="checkbox" id="lp" onchange="rodizio()"> mostrar</label> por <input type="number" min="1" max="3600" id="dp" oninput="adiar(rodizio)"> s</div>
+<div class="linha"><span class="rot">Variação</span><span class="seg" id="vds"><button data-v="0">24 h</button><button data-v="1">No dia (desde 00:00)</button></span></div></div>
+<div class="bloco"><div class="linha"><b class="rot">Gráficos</b><label><input type="checkbox" id="lg" onchange="rodizio()"> mostrar</label> por <input type="number" min="1" max="3600" id="dg" oninput="adiar(rodizio)"> s cada</div>
+<div class="linha"><span class="rot">Períodos <span id="pc" class="dica"></span></span><span id="pers" class="linha" style="margin:0"></span></div>
+<div class="linha"><span class="rot">Ordem</span><span class="seg" id="its"><button data-v="0">Principal, depois os gráficos</button><button data-v="1">Principal entre cada gráfico</button></span></div>
+<div class="linha"><span class="rot">Sequência</span><span id="seq" class="linha" style="margin:0;gap:4px"></span></div>
+<div class="dica" id="pd">Até 3 períodos; a tela mostra do menor para o maior.</div></div></section>
+
+<section><h2>Tela</h2>
+<div class="linha">Brilho <input type="range" min="1" max="100" id="br" oninput="$('brv').value=this.value" onchange="brilho(this.value)">
+<input type="number" min="1" max="100" id="brv" style="width:56px" oninput="adiar(brilhoNum)"> %</div>
+<div class="dica" id="brl"></div></section>
+
+
+
+
+<section><h2>Wi-Fi</h2>
+<div class="linha">Rede configurada: <b id="wc"></b></div>
+<div class="linha dica" id="wtl" style="display:none">Última troca: <span id="wt"></span></div>
+<div class="linha"><button onclick="redes()">Procurar redes</button><select id="rl" onchange="$('ws').value=this.value" style="min-width:220px"><option value="">—</option></select></div>
+<div class="linha">SSID <input id="ws" maxlength="32" style="width:180px"> Senha <input id="wp" type="password" maxlength="64" style="width:160px">
+<button onclick="wifi()">Conectar e salvar</button><button onclick="esquecer()">Esquecer</button></div>
+<div class="dica">Testada por até 25 s e só salva se conectar. Sem Wi-Fi, o relógio cria a rede BTC-Clock (veja a tela).</div></section>
+
+<section><h2>Senha (página, OTA e rede BTC-Clock)</h2>
+<div class="linha"><span>Usuário <b>admin</b>.</span><button onclick="gerarSenha()">Gerar senha aleatória</button></div>
+<div class="linha">ou escolha: Nova senha <input id="s1" type="password" maxlength="32" style="width:140px"> Repita <input id="s2" type="password" maxlength="32" style="width:140px">
+<button onclick="senha()">Trocar</button></div>
+<div class="dica">8 a 32 caracteres, sem espaço, que caibam na tela. Esqueceu? Após 3 min sem Wi-Fi ela aparece na tela.</div></section>
+
+<section><h2>Servidores (Binance e DNS)</h2>
+<div class="linha"><span class="rot">Cotação (WebSocket)</span><select id="sw" onchange="cmd('/api/servidores?ws='+this.value)"></select> <button id="swv" style="display:none" onclick="cmd('/api/servidores?ws='+$('sw').value)">Voltar ao escolhido agora</button></div>
+<div class="linha"><span class="rot">Histórico (velas)</span><select id="sh" onchange="cmd('/api/servidores?hist='+this.value)"></select> <button id="shv" style="display:none" onclick="cmd('/api/servidores?hist='+$('sh').value)">Voltar ao escolhido agora</button></div>
+<div class="dica">O escolhido vem primeiro; se falhar, entram os outros (na ordem) e ele é tentado de novo a cada 30 min.</div>
+<div class="linha"><span class="rot">DNS principal</span><input id="dns" maxlength="15" style="width:130px" placeholder="9.9.9.9">
+<button onclick="dns()">Testar e usar</button><button onclick="$('dns').value='';dns()">Padrão (9.9.9.9)</button></div>
+<div class="dica">Só é usado se responder ao teste; se falhar depois, entra o do roteador. Ex.: 1.1.1.1, 8.8.8.8.</div></section>
+
+<section><h2>Processador</h2>
+<div class="linha">CPU <select id="cpu" onchange="cmd('/api/cpu?mhz='+this.value)"><option value="80">80 MHz</option><option value="160">160 MHz</option></select> <span id="cpum" class="dica"></span></div>
+<div class="dica">160 MHz: tela e conexão mais rápidas, brilho até 50%. Ao trocar, a conexão com a Binance é refeita.</div></section>
+
+<section><h2>Proteção de tela</h2>
+<div class="linha"><label><input type="checkbox" id="pl" onchange="protecao()"> Ligada</label> a cada <input type="number" min="1" max="1440" id="pm" oninput="adiar(protecao)"> min
+<button onclick="cmd('/api/protecao?testar=1')">Testar agora</button></div>
+<div class="dica">Passada de 10 s por todas as cores na tela inteira; uma vez por dia ela também procura atualizações. <span id="pi"></span></div></section>
+
+<section><h2>Log</h2><button onclick="log()">Atualizar</button><pre id="log"></pre></section>
+
+<section><h2>Status</h2><table id="st"></table>
+<details><summary>Diagnóstico (memória, conexões, desempenho, alimentação)</summary><table id="dg2"></table>
+<div class="linha"><button onclick="if(confirm('Zerar as estatísticas (P50, máximos, mínimos)?'))post('/api/zerar')">Zerar estatísticas</button>
+<span class="dica">P50 = típico; P99/P99,9 = só 1%/0,1% acima. Desde a partida, a troca da CPU ou o botão.</span></div></details></section>
+
+<section><h2>Atualizações (GitHub)</h2>
+<div class="linha"><span class="rot">Situação</span><span id="ats">…</span></div>
+<div class="linha dica" id="atu"></div>
+<div class="linha"><button id="atv" onclick="verificar()">Verificar agora</button>
+<span class="rot">Canal</span><select id="atc" onchange="cmd('/api/atualizacao?canal='+this.value)"><option value="estavel">Estável</option><option value="teste">Teste</option></select></div>
+<div class="linha"><label><input type="checkbox" id="atl" onchange="verifLiga(this)"> Verificar atualizações (uma vez por dia)</label></div>
+<div class="linha"><label title="A instalação automática chega na 0.7.4; a escolha já fica salva."><input type="checkbox" id="ata" onchange="cmd('/api/atualizacao?auto='+(this.checked?1:0))"> Atualização automática (de madrugada)</label><span class="dica">instala sozinho a partir da 0.7.4</span></div>
+<div class="dica">A versão é conferida pela assinatura (chave <span id="atk"></span>). Salve para manter estas opções.</div></section>
+
+<section><h2>Sistema</h2>
+<div class="linha"><a class="botao" href="/update">Atualizar firmware</a><button onclick="reiniciar()">Reiniciar</button></div></section>
+
+<div id="jan"><div><b id="jt"></b><input id="jsv" readonly onclick="this.select()">
+<div class="dica">Usuário <b>admin</b>. Ela também aparece na tela do relógio quando ele fica sem Wi-Fi.</div>
+<div class="linha"><button onclick="copiar()">Copiar</button><button class="destaque" onclick="entrar()">Continuar com a senha nova</button></div>
+<div class="dica" id="jm"></div></div></div>
+<script>
+// [chave, rótulo] — '#' abre um grupo
+const S=[['#','Cotação'],['cotacao','Preço e variação 24 h'],['var_dia','Variação no dia'],['idade_s','Última confirmação da Binance'],['ws','WebSocket'],['ultimo_erro','Último erro'],
+['#','Gráfico'],['velas','Velas'],['historico','Histórico'],['historico_lote','Último histórico'],['tela','Na tela agora'],
+['#','Rede'],['wifi','Wi-Fi'],['ssid','Rede'],['ip','IP'],['rssi','Sinal'],['hora','Hora'],
+['#','Sistema'],['versao','Versão'],['uptime','Ativo há']];
+const D=[['#','Memória'],['heap_livre','Heap livre (mín inclui os handshakes)'],['heap_bloco','Maior bloco livre'],['heap_frag','Fragmentação'],['heap_oom','Pedidos de memória recusados'],['web_recusa','Pedidos da página recusados'],['pilha_livre','Pilha livre (mínima)'],
+['#','Binance'],['ws_conexoes','Conexões do WebSocket'],['ws_msgs','Mensagens recebidas'],['ws_sondas','Sondas (após 5 s de silêncio)'],['ws_desc','Quadros descartados'],['silencio_max','Maior silêncio'],['historico_det','Histórico'],['historico_tempo','Tempo de carga do histórico'],['abertura_dia','Abertura do dia'],
+['#','Conexão segura (TLS)'],['tls_conexoes','Conexões desde a partida'],['tls_rx','Buffer de recepção'],['tls_registro','Maior registro recebido'],['handshake_ws','Handshake do WebSocket'],['handshake_hist','Handshake do histórico'],['heap_tls','Heap antes → com a conexão'],
+['#','DNS'],['dns_servidores','Servidores'],['dns_consultas','Respostas por origem'],['dns_tempo','Tempo de resolução'],
+['#','Desempenho'],['cpu_medida','CPU (medida)'],['loop','Volta do loop (recente)'],['loop_max','Volta mais longa'],['desenho','Desenho da tela'],
+['#','Alimentação'],['vcc','Tensão do chip (1 amostra/s)'],
+['#','Rede'],['rssi_dist','Sinal'],['quedas_wifi','Quedas do Wi-Fi'],['canal','Canal'],['trafego','Tráfego com a internet (Binance e DNS, aprox.)'],['mac','MAC (para reservar o IP no roteador)'],['ntp_det','NTP'],
+['#','Sistema'],['atu_det','Verificação de atualizações'],['travas','Travamentos seguidos (3 = modo seguro)'],['boots','Partidas desde que foi ligado'],['reset','Motivo da última partida'],['reinicios_vigia','Reinícios pela vigia (30 min sem dados)'],['cfg_det','Configuração salva'],
+['#','Flash'],['sketch','Firmware'],['proxima_max','Maior firmware aceito pela OTA']];
+// 0.6.5: períodos do gráfico, em ordem de duração (o valor é o id do firmware)
+const PER=[['1h','1 h','20 velas de 3 min'],['2h','2 h','24 velas de 5 min'],['4h','4 h','16 velas de 15 min'],['6h','6 h','24 velas de 15 min'],['12h','12 h','24 velas de 30 min'],['1d','1 dia','24 velas de 1 h'],['3d','3 dias','18 velas de 4 h'],['7d','1 semana','21 velas de 8 h']];
+const SW=['data-stream.binance.vision (padrão)','stream.binance.com:9443','stream.binance.com:443'],
+SH=['api.binance.com (padrão)','api-gcp.binance.com','data-api.binance.vision','api1.binance.com','api2.binance.com','api3.binance.com','api4.binance.com'];
+function $(i){return document.getElementById(i)}
+// 0.6.3: o menu mostra o escolhido (valor) e, nos textos, o que está em uso quando ele falhou
+function marcar(id,l,pref,uso,volta){const s=$(id);if(!s.options.length)return;
+for(let i=0;i<s.options.length;i++){let t=l[i];if(uso!==pref){if(i===pref)t+=' — falhou'+(volta?'; nova tentativa em '+volta+' min':'');if(i===uso)t+=' — em uso'}
+if(s.options[i].textContent!==t)s.options[i].textContent=t}$(id+'v').style.display=uso!==pref&&s.value==pref?'':'none'}
+function opcoes(id,l){$(id).innerHTML=l.map((t,i)=>'<option value="'+i+'">'+t+'</option>').join('')}
+function fmtUp(s){const d=Math.floor(s/86400),h=Math.floor(s/3600)%24,m=Math.floor(s/60)%60;return (d?d+'d ':'')+h+'h '+m+'min'}
+function esc(t){return String(t).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
+function sinal(r){return r+' dBm ('+(r>=-60?'ótimo':r>=-70?'bom':r>=-80?'fraco':'muito fraco')+')'}
+function valor(k,j){let v=j[k];if(v===undefined)return null;
+if(k==='uptime')return fmtUp(v);if(k==='cpu_medida')return v+' MHz'+(Math.abs(v-j.cpu_mhz)>8?' <span class="ruim">(configurada: '+j.cpu_mhz+')</span>':'');if(k==='rssi')return sinal(v);
+if(k==='idade_s')return !j.cotacao||j.cotacao==='aguardando'?'—':v>120?'<span class="ruim">há '+v+' s (atraso)</span>':'<span class="ok">há '+v+' s</span>';
+if(k==='hora')return esc(v)+(j.ntp?'':' <span class="ruim">(sem NTP)</span>');
+if(k==='ultimo_erro'&&v==='-')return null;
+return esc(v)}
+function tabela(id,lista,j){let h='';for(const[k,n]of lista){if(k==='#'){h+='<tr class="sec"><td colspan="2">'+n+'</td></tr>';continue}
+const v=valor(k,j);if(v!==null)h+='<tr><td>'+n+'</td><td>'+v+'</td></tr>'}$(id).innerHTML=h}
+let preencher=true;
+// 0.6.7: um pedido por vez (fila única). Comandos passam na frente das consultas; um comando para a
+// mesma rota substitui o que ainda não saiu (cada um leva o estado inteiro). Prazo de 10 s; com 503
+// (relógio com pouca memória) tenta de novo uma vez, 1 s depois.
+const fila=[];let rodando=false;
+function buscar(u,op,chave,cmd){return new Promise(ok=>{const it={u,op,chave,cmd,ok};
+const i=chave?fila.findIndex(x=>x.chave===chave):-1;
+if(i>=0){fila[i].ok(null);fila[i]=it}else if(cmd){const k=fila.findIndex(x=>!x.cmd);if(k<0)fila.push(it);else fila.splice(k,0,it)}else fila.push(it);
+rodar()})}
+async function rodar(){if(rodando)return;rodando=true;
+while(fila.length){const it=fila.shift();let r=null;
+for(let n=0;n<2;n++){const c=new AbortController();const t=setTimeout(()=>c.abort(),10000);
+try{r=await fetch(it.u,Object.assign({signal:c.signal},it.op))}catch(e){r=null}finally{clearTimeout(t)}
+if(!r||r.status!==503||n)break;await new Promise(f=>setTimeout(f,1000))}
+it.ok(r)}rodando=false}
+function rota(u){return u.split('?')[0]}
+// campos numéricos: o pedido sai 1 s depois do último clique ou tecla
+function adiar(f){clearTimeout(adiar[f.name]);adiar[f.name]=setTimeout(f,1000)}
+async function st(){try{const r=await buscar('/api/status',null,'st');if(!r||!r.ok)return;const j=await r.json();
+tabela('st',S,j);tabela('dg2',D,j);$('ver').textContent=String(j.versao).replace('BTC Clock ','');
+$('cfg').textContent=j.cfg;$('cfg').className=j.cfg_igual?'ok':'ruim';$('bs').className=j.cfg_igual?'':'destaque';
+$('wc').textContent=j.wifi_cfg;$('wt').textContent=j.wifi_troca||'';$('wtl').style.display=j.wifi_troca?'':'none';$('pi').textContent=j.protecao;
+$('cpum').textContent='medida: '+j.cpu_medida+' MHz';
+$('brl').textContent=j.cpu_mhz>80?'A 160 MHz o brilho vai até 50% (agora: '+j.brilho_ef+'%).':'';
+// Os controles só são preenchidos ao abrir a página e depois de uma mudança: a atualização
+// do status a cada 3 s não mexe no que está sendo digitado.
+if(preencher){preencher=false;const v={br:j.brilho,brv:j.brilho,dp:j.dur_principal,dg:j.dur_grafico,pm:j.prot_min,cpu:j.cpu_mhz,sw:j.ws_pref,sh:j.hist_pref,dns:j.dns_ip,atc:j.atu_teste?'teste':'estavel'};
+for(const k in v)$(k).value=v[k];$('lp').checked=!!j.liga_principal;vdSel=j.var_dia_liga?1:0;itSel=j.intercalar?1:0;sel=new Set(String(j.periodos).split(', '));$('lg').checked=!!j.liga_grafico;pintar();$('pl').checked=!!j.prot_liga;
+$('atl').checked=!!j.atu_liga;$('ata').checked=!!j.atu_auto}
+atualizacao(j);
+if(j.ws_uso!==undefined){marcar('sw',SW,j.ws_pref,j.ws_uso,j.ws_volta_min);marcar('sh',SH,j.hist_pref,j.hist_uso,j.hist_volta_min)}}catch(e){}}
+function aviso(t,ok){$('msg').textContent=t?' '+t:'';$('msg').className=ok?'ok':'ruim';clearTimeout(aviso.t);if(ok&&t)aviso.t=setTimeout(()=>$('msg').textContent='',4000)}
+async function cmd(u){const r=await buscar(u,null,rota(u),1);if(r===null&&fila.some(x=>x.chave===rota(u)))return;
+if(!r)return aviso('sem resposta do relógio',false);aviso(r.ok?'':await r.text(),r.ok);preencher=true;st()}
+async function post(u,d){const r=await buscar(u,{method:'POST',body:new URLSearchParams(d||{})},null,1);if(!r){aviso('sem resposta do relógio',false);return false}
+const t=await r.text();aviso(t,r.ok);preencher=true;st();return r.ok}
+function faixa(id,a,b,nome){const v=+$(id).value;if(!(v>=a&&v<=b)){aviso(nome+': de '+a+' a '+b,false);preencher=true;st();return false}return true}
+function brilho(v){clearTimeout(adiar.brilhoNum);cmd('/api/brilho?val='+v)}
+function brilhoNum(){if(faixa('brv',1,100,'Brilho')){$('br').value=$('brv').value;brilho($('brv').value)}}
+// 0.6.6: períodos em botões (até 3), ordem e variação em botões lado a lado e a prévia da sequência
+let sel=new Set(),vdSel=0,itSel=0;
+function dica(t){$('pd').textContent=t||'Até 3 períodos; a tela mostra do menor para o maior.';$('pd').className=t?'dica ruim':'dica';clearTimeout(dica.t);if(t)dica.t=setTimeout(()=>dica(''),4000)}
+function pintar(){const c=sel.size;$('pc').textContent=c+' de 3';
+PER.forEach(([v])=>{$('p_'+v).className='pill'+(sel.has(v)?' on':c>=3?' off':'')});
+for(const[id,x]of[['vds',vdSel],['its',itSel]])for(const b of $(id).children)b.className=+b.dataset.v===x?'on':'';
+const lp=$('lp').checked,lg=$('lg').checked,g=PER.filter(([v])=>sel.has(v)).map(p=>p[1]);let q=[];
+if(!lg)q=['P'];else if(!lp)q=g;else if(itSel)g.forEach(x=>q.push('P',x));else q=['P',...g];
+$('seq').innerHTML=q.map(x=>'<span class="chip'+(x==='P'?' p':'')+'">'+(x==='P'?'Principal':x)+'</span>').join(' → ')+' ↻'}
+function periodo(v){if(sel.has(v)){if(sel.size===1)return dica('Deixe pelo menos 1 período.');sel.delete(v)}
+else{if(sel.size>=3)return dica('Já há 3 marcados: desmarque um antes.');sel.add(v)}
+dica('');pintar();cmd('/api/periodo?p='+[...sel].join(','))}
+function rodizio(){clearTimeout(adiar.rodizio);if(!faixa('dp',1,3600,'Principal')||!faixa('dg',1,3600,'Gráfico'))return;
+cmd('/api/rodizio?principal='+$('dp').value+'&grafico='+$('dg').value+'&lp='+($('lp').checked?1:0)+'&lg='+($('lg').checked?1:0)+'&int='+itSel+'&vd='+vdSel)}
+function protecao(){clearTimeout(adiar.protecao);if(!faixa('pm',1,1440,'Intervalo'))return;
+cmd('/api/protecao?liga='+($('pl').checked?1:0)+'&min='+$('pm').value)}
+// 0.7.2: atualizações. A versão nova fica no topo (junto de Salvar) sempre que já tiver sido detectada.
+const REL='https://github.com/AlexLucs/BTC-Clock/releases';
+function atualizacao(j){const k=j.atu_det||'';$('atk').textContent=(k.match(/chave (\w+)/)||[])[1]||'';
+const nova=j.atu_estado==='nova',url=REL+'/tag/'+(j.atu_teste?'teste':'v'+j.atu_versao);
+let s;if(j.atu_verificando)s='verificando…';else if(nova)s='<b>versão '+esc(j.atu_versao)+' disponível</b>'+(j.atu_teste?' (canal de teste)':'');
+else if(j.atu_estado==='em_dia')s='<span class="ok">em dia</span>';else if(j.atu_estado==='erro')s='<span class="ruim">a verificação falhou</span>';else s='ainda não verificado';
+$('ats').innerHTML=s;$('atv').disabled=!!j.atu_verificando;
+let d=[];if(j.atu_ultima)d.push('última verificação: '+esc(j.atu_ultima));d.push('próxima: '+esc(j.atu_proxima||'-'));if(j.atu_erro)d.push('<span class="ruim">'+esc(j.atu_erro)+'</span>');
+$('atu').innerHTML=d.join(' · ');
+const b=$('atb');if(!nova){b.style.display='none';return}b.style.display='';
+b.innerHTML='Versão nova: <b>'+esc(j.atu_versao)+'</b>'+(j.atu_notas?' — '+esc(j.atu_notas):'')+' <a class="botao" target="_blank" rel="noopener" href="'+url+'">Baixar no GitHub</a> <a class="botao" href="/update">Instalar o arquivo</a>'+
+'<span class="dica">'+(j.atu_cabe?'Baixe o .bin e grave em "Instalar o arquivo". A instalação direto pela página chega na 0.7.3.':'Maior que o espaço da OTA: grave antes o Atualizador.')+'</span>'}
+async function verificar(){$('ats').textContent='verificando…';$('atv').disabled=true;await cmd('/api/atualizacao?verificar=1')}
+function verifLiga(c){if(!c.checked&&!confirm('Desligar a verificação de atualizações?\n\nO relógio deixa de avisar versões novas: correções de falhas (inclusive de segurança) e funções novas não chegam até você verificar à mão. Recomendado: deixar ligada.')){c.checked=true;return}
+cmd('/api/atualizacao?liga='+(c.checked?1:0))}
+function salvar(){post('/api/salvar')}
+async function dns(){aviso('testando o DNS…',true);const r=await buscar('/api/dns?ip='+encodeURIComponent($('dns').value.trim()),null,null,1);if(!r)return aviso('sem resposta do relógio',false);aviso(await r.text(),r.ok);preencher=true;st()}
+// Senha nova: a atualização automática para ANTES do pedido (com a senha trocada, a próxima consulta
+// receberia 401 e o navegador abriria o pedido de login por cima da janela). A senha fica numa janela
+// da página até o "Continuar", que entra com ela (o navegador costuma guardar a senha usada assim;
+// se não guardar, pede login uma vez).
+let tSt,tLog,ger=0;function parar(){ger++;clearTimeout(tSt);clearTimeout(tLog)}
+function mostrarSenha(t,titulo){$('jt').textContent=titulo;$('jsv').value=t;$('jm').textContent='';$('jan').style.display='flex';$('jsv').select()}
+function copiar(){const c=$('jsv');c.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}
+if(!ok&&navigator.clipboard)navigator.clipboard.writeText(c.value).then(()=>$('jm').textContent='copiada');else $('jm').textContent=ok?'copiada':'selecione e copie (Ctrl+C)'}
+function entrar(sv){const x=new XMLHttpRequest();x.open('GET','/api/status',true,'admin',sv||$('jsv').value);x.onloadend=()=>location.reload();x.send()}
+async function padrao(){if(!confirm('Voltar tudo ao padrão, como um aparelho novo?\n\nUma senha aleatória nova é criada para a página, a OTA e a rede BTC-Clock (mostrada aqui e na tela do relógio), e a rede configurada é esquecida (vale a do SDK/original).'))return;
+parar();const r=await buscar('/api/padrao',{method:'POST'},null,1);if(!r){iniciar();return aviso('sem resposta do relógio',false)}const t=await r.text();if(!r.ok){iniciar();return aviso(t,false)}mostrarSenha(t,'Padrão restaurado. Senha nova:')}
+async function gerarSenha(){if(!confirm('Trocar a senha por uma aleatória nova? Ela vale também para a OTA e a rede BTC-Clock.'))return;
+parar();const r=await buscar('/api/senha',{method:'POST',body:new URLSearchParams({gerar:1})},null,1);if(!r){iniciar();return aviso('sem resposta do relógio',false)}const t=await r.text();if(!r.ok){iniciar();return aviso(t,false)}mostrarSenha(t,'Senha nova:')}
+async function redes(){aviso('procurando redes…',true);const r=await buscar('/api/redes',null,'redes',1);if(!r||!r.ok)return aviso(r?await r.text():'sem resposta do relógio',false);const l=await r.json();const s=$('rl');s.innerHTML='<option value="">—</option>';
+l.sort((a,b)=>b.rssi-a.rssi).forEach(n=>{const o=document.createElement('option');o.value=n.ssid;o.textContent=n.ssid+' ('+sinal(n.rssi)+(n.aberta?', aberta':'')+')';s.appendChild(o)});aviso(l.length+' rede(s) encontrada(s)',true)}
+function wifi(){if(!$('ws').value)return aviso('informe o SSID',false);post('/api/wifi',{ssid:$('ws').value,senha:$('wp').value});$('wp').value=''}
+function esquecer(){if(confirm('Esquecer a rede configurada? Vale a do SDK/original na próxima conexão.'))post('/api/wifi',{ssid:''})}
+async function senha(){if($('s1').value!==$('s2').value)return aviso('as senhas não conferem',false);
+const sv=$('s1').value;parar();const r=await buscar('/api/senha',{method:'POST',body:new URLSearchParams({nova:sv,confirma:$('s2').value})},null,1);
+if(!r){iniciar();return aviso('sem resposta do relógio',false)}const t=await r.text();$('s1').value=$('s2').value='';if(!r.ok){iniciar();return aviso(t,false)}aviso(t+'; entrando com ela…',true);entrar(sv)}
+async function log(){try{const r=await buscar('/api/log',null,'log');if(!r||!r.ok)return;const p=$('log');p.textContent=await r.text();p.scrollTop=p.scrollHeight}catch(e){}}
+async function reiniciar(){if(confirm('Reiniciar o relógio?')){await buscar('/api/reiniciar',{method:'POST'},null,1);aviso('reiniciando… a página recarrega em 10 s',true);setTimeout(()=>location.reload(),10000)}}
+// 0.6.4: setTimeout encadeado: com o relógio ocupado (handshake, histórico) os pedidos não se acumulam
+function iniciar(){parar();const g=ger;const ciclo=(f,ms,guardar)=>guardar(setTimeout(async()=>{if(g!==ger)return;await f();if(g===ger)ciclo(f,ms,guardar)},ms));
+ciclo(st,3000,t=>tSt=t);ciclo(log,15000,t=>tLog=t)}
+$('pers').innerHTML=PER.map(([v,t,d])=>'<button class="pill" id="p_'+v+'" title="'+d+'" onclick="periodo(\''+v+'\')">'+t+'</button>').join('');
+for(const[id,f]of[['vds',x=>vdSel=x],['its',x=>itSel=x]])$(id).onclick=e=>{const v=e.target.dataset.v;if(v===undefined)return;f(+v);pintar();rodizio()};opcoes('sw',SW);opcoes('sh',SH);st();log();iniciar();
+</script></body></html>

@@ -1,0 +1,22 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>BTC Clock: atualizar</title><style>
+body{font-family:system-ui,sans-serif;background:#111;color:#ddd;margin:0;padding:16px;max-width:640px}
+h1{font-size:20px;color:#f7931a}button,input{background:#222;color:#ddd;border:1px solid #444;border-radius:4px;padding:6px 10px}
+.ruim{color:#e66}.alerta{color:#f59e0b;font-weight:600}td{padding:3px 8px}a{color:#f7931a}</style></head><body><h1>Atualizar firmware (OTA)</h1>
+<table><tr><td>Versão atual</td><td id="v">…</td></tr><tr><td>Firmware atual</td><td id="t">…</td></tr>
+<tr><td>Maior arquivo aceito</td><td id="m">…</td></tr></table>
+<form id="f" method="POST" action="/update" enctype="multipart/form-data">
+<p><input type="file" id="a" name="firmware" accept=".bin"></p><p><button>Update</button> <span id="e" class="ruim"></span></p></form>
+<p class="alerta">Não desligue o relógio durante a gravação.</p>
+<p><a href="/">voltar</a></p>
+<script>
+// 0.6.9: a versão vem escrita no .bin ("BTC Clock 0.6.9" seguido de 0)
+function temTexto(h,t){const c=[...t].map(x=>x.charCodeAt(0)),n=c.length;for(let i=0;i+n<=h.length;i++){if(h[i]!==c[0])continue;let k=1;while(k<n&&h[i+k]===c[k])k++;if(k===n)return true}return false}
+let max=0,ver='';fetch('/api/status').then(r=>r.json()).then(j=>{max=j.proxima_max_b;ver=j.versao;v.textContent=j.versao;t.textContent=j.sketch;m.textContent=j.proxima_max});
+f.onsubmit=ev=>{ev.preventDefault();e.textContent='';const x=a.files[0];if(!x)return e.textContent='escolha o arquivo .bin';
+if(max&&x.size>max)return e.textContent='arquivo grande demais ('+x.size.toLocaleString('pt-BR')+' B; máximo '+max.toLocaleString('pt-BR')+' B)';
+x.arrayBuffer().then(b=>{const h=new Uint8Array(b);if(h[0]!==0xE9)return e.textContent='não é uma imagem de firmware do ESP8266 (não começa com E9)';
+if(ver&&temTexto(h,ver+'\0'))return e.textContent='esta versão ('+ver+') já está instalada; nada foi enviado';
+if(confirm('Gravar '+x.name+' ('+x.size.toLocaleString('pt-BR')+' B) no relógio?\n\nNão desligue o relógio durante a gravação.')){
+e.className='';e.textContent='enviando… aguarde a mensagem de conclusão';f.submit()}})}
+</script></body></html>
