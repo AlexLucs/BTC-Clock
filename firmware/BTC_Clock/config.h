@@ -49,7 +49,7 @@ struct ConfigDados {
 #define CFG_OP_VAR_DIA     1      // 0.6.5: Principal com a variação no dia (desde 00:00 local)
 #define CFG_OP_INTERCALAR  2      // 0.6.5: Principal entre os gráficos (P, G1, P, G2...)
 #define CFG_OP_SEM_VERIFICAR 4    // 0.7.2: verificação de atualização DESLIGADA (0 = ligada, o padrão)
-#define CFG_OP_ATU_AUTO    8      // 0.7.2: atualização automática (instala a partir da 0.7.4)
+#define CFG_OP_ATU_AUTO    8      // 0.7.2: atualização automática (instala a partir da 0.7.5)
 #define CFG_OP_CANAL_TESTE 16     // 0.7.2: canal de teste (release "teste") em vez do estável
 
 struct Config {

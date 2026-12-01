@@ -11,7 +11,7 @@ td:first-child{color:#999;width:42%}.rot{display:inline-block;min-width:100px}.o
 button,input,select,.botao{background:#222;color:#ddd;border:1px solid #444;border-radius:4px;padding:6px 10px;font-size:14px}
 button:hover,.botao:hover{background:#333}.botao{text-decoration:none;display:inline-block}
 button.destaque{background:#f7931a;color:#111;border-color:#f7931a;font-weight:600}
-input[type=number]{width:64px}.dica{color:#888;font-size:13px;margin:4px 0}
+input[type=number]{width:64px}.dica{color:#888;font-size:13px;margin:4px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 pre{background:#000;padding:6px 8px;font-size:12px;line-height:16px;height:128px;overflow-y:auto;margin:6px 0 0;white-space:pre-wrap;box-sizing:content-box}
 #barra{position:sticky;top:0;z-index:1;background:#1d1d1d;border-color:#444}
 details summary{cursor:pointer;color:#aaa;margin-top:8px}
@@ -29,7 +29,7 @@ details summary{cursor:pointer;color:#aaa;margin-top:8px}
 <section id="barra"><div class="linha">Configuração: <b id="cfg">…</b></div>
 <div class="linha"><button id="bs" onclick="salvar()">Salvar configuração</button><button onclick="padrao()">Restaurar padrão</button>
 <span id="msg"></span></div>
-<div class="dica">Tudo vale na hora; para continuar depois de reiniciar, salve (senha e Wi-Fi já são salvos na hora).</div>
+<div class="dica">Vale na hora; salve para manter depois de reiniciar (senha e Wi-Fi já são salvos).</div>
 <div class="linha" id="atb" style="display:none"></div></section>
 
 <section><h2>Telas e rodízio</h2>
@@ -55,52 +55,53 @@ details summary{cursor:pointer;color:#aaa;margin-top:8px}
 <div class="linha"><button onclick="redes()">Procurar redes</button><select id="rl" onchange="$('ws').value=this.value" style="min-width:220px"><option value="">—</option></select></div>
 <div class="linha">SSID <input id="ws" maxlength="32" style="width:180px"> Senha <input id="wp" type="password" maxlength="64" style="width:160px">
 <button onclick="wifi()">Conectar e salvar</button><button onclick="esquecer()">Esquecer</button></div>
-<div class="dica">Testada por até 25 s e só salva se conectar. Sem Wi-Fi, o relógio cria a rede BTC-Clock (veja a tela).</div></section>
+<div class="dica">Testada por até 25 s; só salva se conectar. Sem Wi-Fi: rede BTC-Clock (veja a tela).</div></section>
 
 <section><h2>Senha (página, OTA e rede BTC-Clock)</h2>
 <div class="linha"><span>Usuário <b>admin</b>.</span><button onclick="gerarSenha()">Gerar senha aleatória</button></div>
 <div class="linha">ou escolha: Nova senha <input id="s1" type="password" maxlength="32" style="width:140px"> Repita <input id="s2" type="password" maxlength="32" style="width:140px">
 <button onclick="senha()">Trocar</button></div>
-<div class="dica">8 a 32 caracteres, sem espaço, que caibam na tela. Esqueceu? Após 3 min sem Wi-Fi ela aparece na tela.</div></section>
+<div class="dica">8 a 32 caracteres, sem espaço. Esqueceu? Religue o relógio antes de 10 s: ela aparece na tela.</div></section>
 
 <section><h2>Servidores (Binance e DNS)</h2>
 <div class="linha"><span class="rot">Cotação (WebSocket)</span><select id="sw" onchange="cmd('/api/servidores?ws='+this.value)"></select> <button id="swv" style="display:none" onclick="cmd('/api/servidores?ws='+$('sw').value)">Voltar ao escolhido agora</button></div>
 <div class="linha"><span class="rot">Histórico (velas)</span><select id="sh" onchange="cmd('/api/servidores?hist='+this.value)"></select> <button id="shv" style="display:none" onclick="cmd('/api/servidores?hist='+$('sh').value)">Voltar ao escolhido agora</button></div>
-<div class="dica">O escolhido vem primeiro; se falhar, entram os outros (na ordem) e ele é tentado de novo a cada 30 min.</div>
+<div class="dica">Se o escolhido falhar, entram os outros; ele é tentado de novo a cada 30 min.</div>
 <div class="linha"><span class="rot">DNS principal</span><input id="dns" maxlength="15" style="width:130px" placeholder="9.9.9.9">
 <button onclick="dns()">Testar e usar</button><button onclick="$('dns').value='';dns()">Padrão (9.9.9.9)</button></div>
-<div class="dica">Só é usado se responder ao teste; se falhar depois, entra o do roteador. Ex.: 1.1.1.1, 8.8.8.8.</div></section>
+<div class="dica">Só vale se responder ao teste; se falhar, entra o do roteador. Ex.: 1.1.1.1.</div></section>
 
 <section><h2>Processador</h2>
 <div class="linha">CPU <select id="cpu" onchange="cmd('/api/cpu?mhz='+this.value)"><option value="80">80 MHz</option><option value="160">160 MHz</option></select> <span id="cpum" class="dica"></span></div>
-<div class="dica">160 MHz: tela e conexão mais rápidas, brilho até 50%. Ao trocar, a conexão com a Binance é refeita.</div></section>
+<div class="dica">160 MHz: mais rápido, brilho até 50%; a conexão é refeita ao trocar.</div></section>
 
 <section><h2>Proteção de tela</h2>
 <div class="linha"><label><input type="checkbox" id="pl" onchange="protecao()"> Ligada</label> a cada <input type="number" min="1" max="1440" id="pm" oninput="adiar(protecao)"> min
 <button onclick="cmd('/api/protecao?testar=1')">Testar agora</button></div>
-<div class="dica">Passada de 10 s por todas as cores na tela inteira; uma vez por dia ela também procura atualizações. <span id="pi"></span></div></section>
+<div class="dica">Passada de 10 s pelas cores; uma vez por dia ela também procura atualizações.</div>
+<div class="dica" id="pi"></div></section>
 
 <section><h2>Log</h2><button onclick="log()">Atualizar</button><pre id="log"></pre></section>
 
 <section><h2>Status</h2><table id="st"></table>
 <details><summary>Diagnóstico (memória, conexões, desempenho, alimentação)</summary><table id="dg2"></table>
 <div class="linha"><button onclick="if(confirm('Zerar as estatísticas (P50, máximos, mínimos)?'))post('/api/zerar')">Zerar estatísticas</button>
-<span class="dica">P50 = típico; P99/P99,9 = só 1%/0,1% acima. Desde a partida, a troca da CPU ou o botão.</span></div></details></section>
+<span class="dica">P50 = típico; P99/P99,9 = 1%/0,1% acima; desde a partida, a CPU ou o botão.</span></div></details></section>
 
 <section><h2>Atualizações (GitHub)</h2>
 <div class="linha"><span class="rot">Situação</span><span id="ats">…</span></div>
-<div class="linha dica" id="atu"></div>
+<div class="dica" id="atu"></div><div class="dica ruim" id="ate"></div>
 <div class="linha"><button id="atv" onclick="verificar()">Verificar agora</button>
 <span class="rot">Canal</span><select id="atc" onchange="cmd('/api/atualizacao?canal='+this.value)"><option value="estavel">Estável</option><option value="teste">Teste</option></select></div>
 <div class="linha"><label><input type="checkbox" id="atl" onchange="verifLiga(this)"> Verificar atualizações (uma vez por dia)</label></div>
-<div class="linha"><label title="A instalação automática chega na 0.7.4; a escolha já fica salva."><input type="checkbox" id="ata" onchange="cmd('/api/atualizacao?auto='+(this.checked?1:0))"> Atualização automática (de madrugada)</label><span class="dica">instala sozinho a partir da 0.7.4</span></div>
-<div class="dica">A versão é conferida pela assinatura (chave <span id="atk"></span>). Salve para manter estas opções.</div></section>
+<div class="linha"><label title="A instalação automática chega na 0.7.5; a escolha já fica salva."><input type="checkbox" id="ata" onchange="cmd('/api/atualizacao?auto='+(this.checked?1:0))"> Atualização automática (de madrugada)</label><span class="dica">instala sozinho a partir da 0.7.5</span></div>
+<div class="dica">Conferida pela assinatura (chave <span id="atk"></span>); salve para manter as opções.</div></section>
 
 <section><h2>Sistema</h2>
 <div class="linha"><a class="botao" href="/update">Atualizar firmware</a><button onclick="reiniciar()">Reiniciar</button></div></section>
 
 <div id="jan"><div><b id="jt"></b><input id="jsv" readonly onclick="this.select()">
-<div class="dica">Usuário <b>admin</b>. Ela também aparece na tela do relógio quando ele fica sem Wi-Fi.</div>
+<div class="dica">Usuário <b>admin</b>. Também aparece na tela do relógio sem Wi-Fi.</div>
 <div class="linha"><button onclick="copiar()">Copiar</button><button class="destaque" onclick="entrar()">Continuar com a senha nova</button></div>
 <div class="dica" id="jm"></div></div></div>
 <script>
@@ -110,7 +111,7 @@ const S=[['#','Cotação'],['cotacao','Preço e variação 24 h'],['var_dia','Va
 ['#','Rede'],['wifi','Wi-Fi'],['ssid','Rede'],['ip','IP'],['rssi','Sinal'],['hora','Hora'],
 ['#','Sistema'],['versao','Versão'],['uptime','Ativo há']];
 const D=[['#','Memória'],['heap_livre','Heap livre (mín inclui os handshakes)'],['heap_bloco','Maior bloco livre'],['heap_frag','Fragmentação'],['heap_oom','Pedidos de memória recusados'],['web_recusa','Pedidos da página recusados'],['pilha_livre','Pilha livre (mínima)'],
-['#','Binance'],['ws_conexoes','Conexões do WebSocket'],['ws_msgs','Mensagens recebidas'],['ws_sondas','Sondas (após 5 s de silêncio)'],['ws_desc','Quadros descartados'],['silencio_max','Maior silêncio'],['historico_det','Histórico'],['historico_tempo','Tempo de carga do histórico'],['abertura_dia','Abertura do dia'],
+['#','Binance'],['ws_conexoes','Conexões do WebSocket'],['ws_msgs','Mensagens recebidas'],['ws_sondas','Sondas (após 15 s sem cotação)'],['ws_desc','Quadros descartados'],['silencio_max','Maior silêncio'],['historico_det','Histórico'],['historico_tempo','Tempo de carga do histórico'],['abertura_dia','Abertura do dia'],
 ['#','Conexão segura (TLS)'],['tls_conexoes','Conexões desde a partida'],['tls_rx','Buffer de recepção'],['tls_registro','Maior registro recebido'],['handshake_ws','Handshake do WebSocket'],['handshake_hist','Handshake do histórico'],['heap_tls','Heap antes → com a conexão'],
 ['#','DNS'],['dns_servidores','Servidores'],['dns_consultas','Respostas por origem'],['dns_tempo','Tempo de resolução'],
 ['#','Desempenho'],['cpu_medida','CPU (medida)'],['loop','Volta do loop (recente)'],['loop_max','Volta mais longa'],['desenho','Desenho da tela'],
@@ -201,11 +202,11 @@ const nova=j.atu_estado==='nova',url=REL+'/tag/'+(j.atu_teste?'teste':'v'+j.atu_
 let s;if(j.atu_verificando)s='verificando…';else if(nova)s='<b>versão '+esc(j.atu_versao)+' disponível</b>'+(j.atu_teste?' (canal de teste)':'');
 else if(j.atu_estado==='em_dia')s='<span class="ok">em dia</span>';else if(j.atu_estado==='erro')s='<span class="ruim">a verificação falhou</span>';else s='ainda não verificado';
 $('ats').innerHTML=s;$('atv').disabled=!!j.atu_verificando;
-let d=[];if(j.atu_ultima)d.push('última verificação: '+esc(j.atu_ultima));d.push('próxima: '+esc(j.atu_proxima||'-'));if(j.atu_erro)d.push('<span class="ruim">'+esc(j.atu_erro)+'</span>');
-$('atu').innerHTML=d.join(' · ');
+let d=[];if(j.atu_ultima)d.push('última: '+esc(j.atu_ultima));d.push('próxima: '+esc(j.atu_proxima||'-'));
+$('atu').innerHTML=d.join(' · ');$('ate').textContent=j.atu_erro||'';
 const b=$('atb');if(!nova){b.style.display='none';return}b.style.display='';
 b.innerHTML='Versão nova: <b>'+esc(j.atu_versao)+'</b>'+(j.atu_notas?' — '+esc(j.atu_notas):'')+' <a class="botao" target="_blank" rel="noopener" href="'+url+'">Baixar no GitHub</a> <a class="botao" href="/update">Instalar o arquivo</a>'+
-'<span class="dica">'+(j.atu_cabe?'Baixe o .bin e grave em "Instalar o arquivo". A instalação direto pela página chega na 0.7.3.':'Maior que o espaço da OTA: grave antes o Atualizador.')+'</span>'}
+'<span class="dica">'+(j.atu_cabe?'Baixe o .bin e grave em "Instalar o arquivo" (instalação direta: 0.7.4).':'Maior que o espaço da OTA: grave antes o Atualizador.')+'</span>'}
 async function verificar(){$('ats').textContent='verificando…';$('atv').disabled=true;await cmd('/api/atualizacao?verificar=1')}
 function verifLiga(c){if(!c.checked&&!confirm('Desligar a verificação de atualizações?\n\nO relógio deixa de avisar versões novas: correções de falhas (inclusive de segurança) e funções novas não chegam até você verificar à mão. Recomendado: deixar ligada.')){c.checked=true;return}
 cmd('/api/atualizacao?liga='+(c.checked?1:0))}
@@ -236,6 +237,9 @@ async function reiniciar(){if(confirm('Reiniciar o relógio?')){await buscar('/a
 // 0.6.4: setTimeout encadeado: com o relógio ocupado (handshake, histórico) os pedidos não se acumulam
 function iniciar(){parar();const g=ger;const ciclo=(f,ms,guardar)=>guardar(setTimeout(async()=>{if(g!==ger)return;await f();if(g===ger)ciclo(f,ms,guardar)},ms));
 ciclo(st,3000,t=>tSt=t);ciclo(log,15000,t=>tLog=t)}
+// 0.7.3: ajuda sempre em uma linha; se não couber, o texto inteiro aparece ao passar o mouse
+function titulos(){for(const e of document.querySelectorAll('.dica'))e.title=e.scrollWidth>e.clientWidth?e.textContent:''}
+setInterval(titulos,3000);addEventListener('resize',titulos);
 $('pers').innerHTML=PER.map(([v,t,d])=>'<button class="pill" id="p_'+v+'" title="'+d+'" onclick="periodo(\''+v+'\')">'+t+'</button>').join('');
 for(const[id,f]of[['vds',x=>vdSel=x],['its',x=>itSel=x]])$(id).onclick=e=>{const v=e.target.dataset.v;if(v===undefined)return;f(+v);pintar();rodizio()};opcoes('sw',SW);opcoes('sh',SH);st();log();iniciar();
 </script></body></html>

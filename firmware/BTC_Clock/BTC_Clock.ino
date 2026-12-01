@@ -8,7 +8,9 @@
 // a cada 24 h na passada da proteção de tela ("Procurando atualizações" piscando) ou num momento sorteado
 // com a proteção desligada, e pelo botão "Verificar agora"; aviso no topo da página; canal estável ou de
 // teste. Passada da proteção com 10 s fixos. Modo seguro: 3 travamentos seguidos antes de 60 s → a próxima
-// partida sobe só com Wi-Fi, a página mínima e a /update. A instalação pelo GitHub entra na 0.7.3.
+// partida sobe só com Wi-Fi, a página mínima e a /update. A instalação pelo GitHub entra na 0.7.4.
+// 0.7.3: sonda após 15 s sem confirmação (pings não contam), queda se ela não responder em 10 s ou sem
+// nenhum quadro por 25 s; textos de ajuda da página em uma linha.
 // 0.7.1: senha da tela de acesso em fonte grande (PS28, embaixo de "Senha:"); senha na tela por 1 min.
 // 0.7.0: tela de acesso "Acesse <IP> / Usuário: admin / Senha: ..." por 3 min; o mesmo firmware não é
 // gravado de novo (página: versão escrita no arquivo; firmware: arquivo idêntico ao atual).
@@ -121,7 +123,7 @@ size_t umm_get_oom_count(void);            // pedidos de memória recusados
 // Configuração fixa (a página de configuração entra na fase 4)
 // ---------------------------------------------------------------------------
 #define FW_NOME   "BTC Clock"
-#define FW_VERSAO "0.7.2"
+#define FW_VERSAO "0.7.3"
 
 static const char ADMIN_USER[] = "admin";
 
@@ -208,8 +210,13 @@ static const ServidorWs SERVIDORES_WS[] = {{"data-stream.binance.vision", 443}, 
 
 #define LIMITE_ATRASO_S    120      // sem confirmação além disso → indicador de atraso na tela
 #define PRAZO_REDE_MS      6000
-#define WS_SONDA_MS        5000     // silêncio → LIST_SUBSCRIPTIONS (BTC Status: WS_ESPERA_SONDA)
-#define WS_SILENCIO_MS     10000    // silêncio → queda (BTC Status: WS_LIMITE_SILENCIO)
+// 0.7.3 (Leon): a sonda sai depois de 15 s SEM CONFIRMAÇÃO (cotação ou resposta à sonda; os pings da
+// Binance, a cada ~20 s, não contam) e a conexão cai se ela não for respondida em 10 s. Até a 0.7.2: sonda
+// após 5 s sem nenhum quadro e queda após 10 s sem nenhum quadro; como os pings zeravam essa contagem, uma
+// conexão que só mandava pings ficou 4 min sem cotação (0.7.1, 01/12), e as sondas eram ~85% do enviado.
+#define WS_SONDA_MS        15000    // sem confirmação → LIST_SUBSCRIPTIONS
+#define WS_SONDA_PRAZO_MS  10000    // sonda sem resposta → queda
+#define WS_SILENCIO_MS     25000    // nenhum quadro (nem ping) → queda
 #define WS_ESPERA_MAX_MS   60000    // reconexão: 1 s → 60 s, ×(0,5–1)
 
 #define PINO_LUZ        5            // luz de fundo, PWM ativo em nível baixo
@@ -334,7 +341,7 @@ static int8_t   protPiscaVisivel = -1;    // último estado desenhado da faixa (
 static uint32_t protProximaMs = 0, protPassoMs = 0, protInicioMs = 0, protVezes = 0;
 static int16_t  protPasso = -1;           // -1 = parada
 
-// 0.7.2: atualização pelo GitHub (verificação; a instalação entra na 0.7.3)
+// 0.7.2: atualização pelo GitHub (verificação; a instalação entra na 0.7.4)
 static const char GH_HOST[] = "github.com";
 static const char GH_ESTAVEL[] PROGMEM = "/AlexLucs/BTC-Clock/releases/latest/download/manifest.txt";
 static const char GH_TESTE[] PROGMEM = "/AlexLucs/BTC-Clock/releases/download/teste/manifest.txt";
@@ -1186,6 +1193,7 @@ static void confirmar() {
   if (silencioPausado) silencioPausado = false;   // 0.6.6: primeira confirmação depois de uma queda pedida
   else if (temDado && agora - ultimoOkMs > silencioMaxMs) silencioMaxMs = agora - ultimoOkMs;
   ultimoOkMs = agora;
+  wsSondaMs = 0;                           // 0.7.3: só uma confirmação responde a sonda (ping não)
 }
 
 static void definirAbertura(double p, uint8_t origem) {   // 0.6.5: abertura do dia em curso
@@ -1815,7 +1823,6 @@ static void enviarWs(uint8_t opcode, const char* dados, size_t n) {
 
 static void aoQuadroWs(uint8_t op, bool fin, const char* d, uint16_t n, bool cortado, void*) {
   wsUltimaMsgMs = millis();               // qualquer quadro rearma a vigia (armadilha 18 do BTC Status)
-  wsSondaMs = 0;
   if (!fin || op == WS_CONT || cortado) { wsDescartados++; return; }
   if (op == WS_PING) { wsPings++; enviarWs(WS_PONG, d, n); return; }
   if (op == WS_CLOSE) { snprintf_P(wsMotivoQueda, sizeof wsMotivoQueda, PSTR("fechada pela Binance")); wsFechar = true; return; }
@@ -2211,9 +2218,13 @@ __attribute__((noinline)) static void vigiarWs() {   // 0.5.9: fora do loop(), p
     return;
   }
   if (!tls.connected()) { quedaWs("conexão fechada"); return; }
-  uint32_t silencio = millis() - wsUltimaMsgMs;
+  uint32_t agoraMs = millis();
+  uint32_t silencio = agoraMs - wsUltimaMsgMs;   // nenhum quadro, nem ping
+  uint32_t base = (int32_t)(ultimoOkMs - wsDesdeMs) > 0 ? ultimoOkMs : wsDesdeMs;
+  uint32_t semConfirmar = agoraMs - base;        // 0.7.3: sem cotação nem resposta à sonda
   if (silencio > WS_SILENCIO_MS) { quedaWs("silêncio"); return; }
-  if (silencio > WS_SONDA_MS && !wsSondaMs) {   // BTC/BRL fica calado sem negociação: sonda
+  if (wsSondaMs && agoraMs - wsSondaMs > WS_SONDA_PRAZO_MS) { quedaWs("sonda sem resposta"); return; }
+  if (semConfirmar > WS_SONDA_MS && !wsSondaMs) {   // BTC/BRL fica calado sem negociação: sonda
     static char m[48];
     int n = snprintf_P(m, sizeof m, PSTR("{\"method\":\"LIST_SUBSCRIPTIONS\",\"id\":%lu}"), (unsigned long)++wsIdSonda);
     enviarWs(WS_TEXTO, m, n);
@@ -3275,7 +3286,7 @@ static void apiAtualizacao() {
   }
   if (server.hasArg("auto")) {
     atuAuto = server.arg("auto") != "0";
-    registrar("atualização: automática %s", atuAuto ? "ligada (instala a partir da 0.7.4)" : "desligada");
+    registrar("atualização: automática %s", atuAuto ? "ligada (instala a partir da 0.7.5)" : "desligada");
   }
   if (server.hasArg("canal")) {
     bool t = server.arg("canal") == "teste";
