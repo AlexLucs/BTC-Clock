@@ -18,6 +18,7 @@
 #define snprintf_P snprintf
 #define vsnprintf_P vsnprintf
 #define strcasecmp_P strcasecmp
+#define strncmp_P strncmp
 #define FW_VERSAO "0.7.2"
 #define PRAZO_REDE_MS 6000
 #define ATU_LOC_MAX 1100

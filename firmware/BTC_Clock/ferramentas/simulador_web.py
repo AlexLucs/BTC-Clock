@@ -28,11 +28,11 @@ def resp(c,cod,tipo,corpo,ka):
     if isinstance(corpo,str): corpo=corpo.encode()
     txt={200:'OK',503:'Service Unavailable',404:'Not Found'}[cod]
     c.sendall(f"HTTP/1.1 {cod} {txt}\r\nContent-Type: {tipo}\r\nContent-Length: {len(corpo)}\r\nConnection: {'keep-alive' if ka else 'close'}\r\n\r\n".encode()+corpo)
-STATUS=dict(versao='BTC Clock 0.7.3',cfg='salva',cfg_igual=1,wifi_cfg='TITAN N',protecao='Próxima passada em 180 min.',cpu_medida=80,cpu_mhz=80,brilho=60,brilho_ef=60,
+STATUS=dict(versao='BTC Clock 0.7.4',cfg='salva',cfg_igual=1,wifi_cfg='TITAN N',protecao='Próxima passada em 180 min.',cpu_medida=80,cpu_mhz=80,brilho=60,brilho_ef=60,
  dur_principal=13,dur_grafico=30,prot_min=60,prot_s=3,ws_pref=0,hist_pref=0,dns_ip='9.9.9.9',liga_principal=1,var_dia_liga=1,intercalar=1,
  periodos='6h, 7d',liga_grafico=1,prot_liga=1,cotacao='R$ 334.213',idade_s=1,hora='29/11 20:00:00',ntp=1,heap_oom=0,web_recusa='por memória 0 · conexões a mais cortadas 0',
  # 0.7.2: atualização
- atu_estado='erro',atu_erro='nenhuma versão publicada no canal estável',atu_versao='0.7.4',atu_notas='Instalação pelo GitHub',atu_publicado='2026-12-05T18:00:00Z',atu_tamanho=497152,atu_cabe=1,
+ atu_estado='nova',atu_inst='0.7.4 instalada (antes 0.7.3)',atu_versao='0.7.5',atu_notas='Instalação pelo GitHub',atu_publicado='2026-12-05T18:00:00Z',atu_tamanho=497152,atu_cabe=1,
  atu_liga=1,atu_auto=0,atu_teste=0,atu_verificando=0,atu_ultima='01/12 18:00',atu_proxima='em ~23 h (na passada da proteção de tela)',
  atu_det='3 verificação(ões) · 0 falha(s) · última em 6120 ms (handshake GitHub 2140 ms) · chave fdaec416ab0659cd',travas=0)
 def atender(c):

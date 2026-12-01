@@ -90,7 +90,7 @@ details summary{cursor:pointer;color:#aaa;margin-top:8px}
 
 <section><h2>Atualizações (GitHub)</h2>
 <div class="linha"><span class="rot">Situação</span><span id="ats">…</span></div>
-<div class="dica" id="atu"></div><div class="dica ruim" id="ate"></div>
+<div class="dica" id="atu"></div><div class="dica ruim" id="ate"></div><div class="dica" id="ati"></div>
 <div class="linha"><button id="atv" onclick="verificar()">Verificar agora</button>
 <span class="rot">Canal</span><select id="atc" onchange="cmd('/api/atualizacao?canal='+this.value)"><option value="estavel">Estável</option><option value="teste">Teste</option></select></div>
 <div class="linha"><label><input type="checkbox" id="atl" onchange="verifLiga(this)"> Verificar atualizações (uma vez por dia)</label></div>
@@ -203,10 +203,22 @@ let s;if(j.atu_verificando)s='verificando…';else if(nova)s='<b>versão '+esc(j
 else if(j.atu_estado==='em_dia')s='<span class="ok">em dia</span>';else if(j.atu_estado==='erro')s='<span class="ruim">a verificação falhou</span>';else s='ainda não verificado';
 $('ats').innerHTML=s;$('atv').disabled=!!j.atu_verificando;
 let d=[];if(j.atu_ultima)d.push('última: '+esc(j.atu_ultima));d.push('próxima: '+esc(j.atu_proxima||'-'));
-$('atu').innerHTML=d.join(' · ');$('ate').textContent=j.atu_erro||'';
+$('atu').innerHTML=d.join(' · ');$('ate').textContent=j.atu_erro||'';$('ati').textContent=j.atu_inst?'Última instalação: '+j.atu_inst:'';
 const b=$('atb');if(!nova){b.style.display='none';return}b.style.display='';
-b.innerHTML='Versão nova: <b>'+esc(j.atu_versao)+'</b>'+(j.atu_notas?' — '+esc(j.atu_notas):'')+' <a class="botao" target="_blank" rel="noopener" href="'+url+'">Baixar no GitHub</a> <a class="botao" href="/update">Instalar o arquivo</a>'+
-'<span class="dica">'+(j.atu_cabe?'Baixe o .bin e grave em "Instalar o arquivo" (instalação direta: 0.7.4).':'Maior que o espaço da OTA: grave antes o Atualizador.')+'</span>'}
+if(instalando)return;
+b.innerHTML='Versão nova: <b>'+esc(j.atu_versao)+'</b>'+(j.atu_notas?' — '+esc(j.atu_notas):'')+' '+
+(j.atu_cabe?'<button class="destaque" onclick="instalar(\''+esc(j.atu_versao)+'\')">Instalar agora</button>':'')+
+' <a class="botao" target="_blank" rel="noopener" href="'+url+'">Ver no GitHub</a>'+
+(j.atu_cabe?'':'<span class="dica">Maior que o espaço da OTA: grave antes o Atualizador.</span>')}
+// 0.7.4: instalação pelo GitHub. O relógio reinicia em modo atualização (sem página) e volta com a versão nova.
+let instalando=false;
+async function instalar(v){if(!confirm('Instalar a versão '+v+'?\n\nO relógio reinicia, baixa e confere a versão nova (cerca de 2 min, sem cotação nem página) e reinicia de novo.\nSe algo falhar, ele volta para a versão atual. Não desligue o relógio da tomada durante a instalação.'))return;
+parar();const r=await buscar('/api/instalar',{method:'POST'},null,1);if(!r||!r.ok){iniciar();return aviso(r?await r.text():'sem resposta do relógio',false)}
+instalando=true;const b=$('atb');b.style.display='';const t0=Date.now(),ver0=$('ver').textContent;
+const passo=async()=>{const s=Math.round((Date.now()-t0)/1000);b.innerHTML='Instalando '+esc(v)+'… <span class="dica">'+s+' s; a página volta sozinha</span>';
+if(s>20){try{const c=new AbortController();setTimeout(()=>c.abort(),4000);const q=await fetch('/api/status',{signal:c.signal});
+if(q.ok){const j=await q.json();const nv=String(j.versao).replace('BTC Clock ','');if(nv!==ver0||s>60){location.reload();return}}}catch(e){}}
+if(s>600){b.innerHTML='O relógio não voltou em 10 min. Confira a tela dele.';return}setTimeout(passo,3000)};passo()}
 async function verificar(){$('ats').textContent='verificando…';$('atv').disabled=true;await cmd('/api/atualizacao?verificar=1')}
 function verifLiga(c){if(!c.checked&&!confirm('Desligar a verificação de atualizações?\n\nO relógio deixa de avisar versões novas: correções de falhas (inclusive de segurança) e funções novas não chegam até você verificar à mão. Recomendado: deixar ligada.')){c.checked=true;return}
 cmd('/api/atualizacao?liga='+(c.checked?1:0))}

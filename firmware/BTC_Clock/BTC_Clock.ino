@@ -11,6 +11,10 @@
 // partida sobe só com Wi-Fi, a página mínima e a /update. A instalação pelo GitHub entra na 0.7.4.
 // 0.7.3: sonda após 15 s sem confirmação (pings não contam), queda se ela não responder em 10 s ou sem
 // nenhum quadro por 25 s; textos de ajuda da página em uma linha.
+// 0.7.4: instalação pelo GitHub ("Instalar agora" na página): reinicia em modo atualização (só tela, Wi-Fi e
+// TLS), confere de novo o manifesto assinado, baixa o .bin em pedaços de 2 KB por Range (cabem no buffer
+// TLS de 4 KB), confere o SHA-256 do que chegou e o da flash relida, e só então libera a cópia pelo eboot.
+// Qualquer falha antes disso: reinício no firmware atual, intacto. Resultado na memória RTC.
 // 0.7.1: senha da tela de acesso em fonte grande (PS28, embaixo de "Senha:"); senha na tela por 1 min.
 // 0.7.0: tela de acesso "Acesse <IP> / Usuário: admin / Senha: ..." por 3 min; o mesmo firmware não é
 // gravado de novo (página: versão escrita no arquivo; firmware: arquivo idêntico ao atual).
@@ -96,6 +100,7 @@
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
 #include <Updater.h>                 // 0.6.9: OTA própria (sem a ESP8266HTTPUpdateServer)
+#include <flash_hal.h>               // 0.7.4: FS_start (onde o Updater grava a imagem nova)
 #include "tls_enxuto.h"
 #include <TFT_eSPI.h>
 #include <coredecls.h>
@@ -123,7 +128,7 @@ size_t umm_get_oom_count(void);            // pedidos de memória recusados
 // Configuração fixa (a página de configuração entra na fase 4)
 // ---------------------------------------------------------------------------
 #define FW_NOME   "BTC Clock"
-#define FW_VERSAO "0.7.3"
+#define FW_VERSAO "0.7.4"
 
 static const char ADMIN_USER[] = "admin";
 
@@ -363,6 +368,7 @@ static Manifesto atuM;                     // versão encontrada (válida quando
 static char     atuErro[80] = "";
 static bool     atuCabe = true;
 static bool     modoSeguro = false;        // 0.7.2: 3 travamentos seguidos antes de 60 s
+static uint32_t atuInstalarEm = 0;         // 0.7.4: pedido de instalação (reinicia em modo atualização)
 static uint32_t travasSeguidas = 0;
 #define TRAVAS_MODO_SEGURO 3
 #define TRAVA_ZERA_MS 60000UL
@@ -564,16 +570,23 @@ static void registrarP(PGM_P fmt, ...) {
 // RTC: [mágico, partidas, reinícios pela vigia, motivo do último reinício pedido,
 //       0.7.2: travamentos seguidos, hora da última verificação de atualização, reserva, mágico 0.7.2]
 // (até a 0.7.1 só as 4 primeiras: as outras só valem com o 2º mágico, senão seriam lixo)
-enum MotivoReinicio : uint32_t { MR_NENHUM, MR_WEB, MR_VIGIA, MR_OTA };
+enum MotivoReinicio : uint32_t { MR_NENHUM, MR_WEB, MR_VIGIA, MR_OTA, MR_ATU };   // 0.7.4: MR_ATU = modo atualização
 static uint32_t reiniciosVigia = 0, motivoUltimo = MR_NENHUM;
-#define RTC_N 8
+#define RTC_N 25
 #define RTC_MAGICO2 0x32373230UL           // "0272"
+// 0.7.4: [6] pedido de instalação (RTC_ATU_PEDIDO), [8] mágico 0274, [9..24] resultado da última instalação
+#define RTC_MAGICO3 0x34373230UL           // "0274"
+#define RTC_ATU_PEDIDO 0x50555441UL        // "ATUP"
+static bool modoAtualizacao = false;
+static char atuInstMsg[64] = "";           // resultado da última instalação (sobrevive ao reinício, não à falta de energia)
 
 static void contarBoot() {
   uint32_t r[RTC_N] = {0};
   ESP.rtcUserMemoryRead(RTC_OFS, r, sizeof r);
   if (r[0] != RTC_MAGICO) { memset(r, 0, sizeof r); r[0] = RTC_MAGICO; r[3] = MR_NENHUM; }
   if (r[7] != RTC_MAGICO2) { r[4] = r[5] = r[6] = 0; r[7] = RTC_MAGICO2; }
+  if (r[8] != RTC_MAGICO3) { memset(&r[9], 0, 64); r[8] = RTC_MAGICO3; }
+  memcpy(atuInstMsg, &r[9], 63); atuInstMsg[63] = 0;
   r[1]++;
   boots = r[1];
   reiniciosVigia = r[2];
@@ -586,6 +599,10 @@ static void contarBoot() {
   r[4] = trava ? r[4] + 1 : 0;
   travasSeguidas = r[4];
   modoSeguro = r[4] >= TRAVAS_MODO_SEGURO;
+  // 0.7.4: modo atualização só no reinício pedido para isso; o pedido vale uma vez (um travamento no modo
+  // atualização leva à partida normal, no firmware atual)
+  modoAtualizacao = !modoSeguro && r[6] == RTC_ATU_PEDIDO && mot == REASON_SOFT_RESTART && r[3] == MR_ATU;
+  r[6] = 0;
   atuUltimaT = r[5];
   r[3] = MR_NENHUM;                        // vale só para esta partida
   ESP.rtcUserMemoryWrite(RTC_OFS, r, sizeof r);
@@ -1979,12 +1996,15 @@ static int atuByte(uint32_t prazo) {
 // Cabeçalho lido em fluxo: guarda só o status, o Location (em loc), o Content-Length, o chunked e o
 // "Connection: close". Linhas de mais de 3 KB (Content-Security-Policy) passam sem ocupar memória.
 // -1 = erro de rede; -2 = Location maior que loc.
-static int atuCabecalho(char* loc, size_t locN, long& tam, bool& fechar, bool& chunked, uint32_t prazo) {
+static int atuCabecalho(char* loc, size_t locN, long& tam, bool& fechar, bool& chunked, uint32_t prazo,
+                        long* rangeIni = nullptr) {   // 0.7.4: locN 0 = Location ignorado; rangeIni = início do Content-Range
   static char lin[48];
   if (lerLinha(lin, sizeof lin, prazo) < 0) return -1;
   int status = 0;
   if (sscanf(lin, "HTTP/%*s %d", &status) != 1) return -1;
-  loc[0] = 0; tam = -1; fechar = false; chunked = false;
+  if (locN) loc[0] = 0;
+  tam = -1; fechar = false; chunked = false;
+  if (rangeIni) *rangeIni = -1;
   bool cortado = false;
   while (true) {
     char nome[20]; uint8_t k = 0; int c;
@@ -1993,7 +2013,7 @@ static int atuCabecalho(char* loc, size_t locN, long& tam, bool& fechar, bool& c
     if (k && nome[k - 1] == '\r') k--;
     nome[k] = 0;
     if (c == '\n') { if (!k) break; continue; }
-    bool ehLoc = !strcasecmp_P(nome, PSTR("location"));
+    bool ehLoc = locN && !strcasecmp_P(nome, PSTR("location"));
     char v[24]; uint8_t vi = 0; size_t li = 0; bool comeco = true;
     while ((c = atuByte(prazo)) >= 0 && c != '\n') {
       if (comeco && c == ' ') continue;
@@ -2008,6 +2028,7 @@ static int atuCabecalho(char* loc, size_t locN, long& tam, bool& fechar, bool& c
     if (!strcasecmp_P(nome, PSTR("content-length"))) tam = atol(v);
     else if (!strcasecmp_P(nome, PSTR("connection")) && strcasestr(v, "close")) fechar = true;
     else if (!strcasecmp_P(nome, PSTR("transfer-encoding")) && strcasestr(v, "chunked")) chunked = true;
+    else if (rangeIni && !strcasecmp_P(nome, PSTR("content-range")) && !strncmp_P(v, PSTR("bytes "), 6)) *rangeIni = atol(v + 6);
   }
   return cortado ? -2 : status;
 }
@@ -2015,6 +2036,25 @@ static int atuCabecalho(char* loc, size_t locN, long& tam, bool& fechar, bool& c
 static bool atuErroP(PGM_P fmt, ...) {
   va_list ap; va_start(ap, fmt); vsnprintf_P(atuErro, sizeof atuErro, fmt, ap); va_end(ap);
   return false;
+}
+
+// Location (em loc) → servidor (host) e caminho (copiado para dest, que pode ser o próprio loc)
+static bool atuRedirecionar(char* loc, const char*& host, const char*& aberto, char* dest) {
+  if (loc[0] == '/') { if (dest != loc) strlcpy(dest, loc, ATU_LOC_MAX); return true; }   // mesmo servidor
+  char h[64]; const char* c;
+  if (!urlDividir(loc, h, sizeof h, &c)) return atuErroP(PSTR("Location inválido"));
+  if (!strcmp(h, GH_HOST)) host = GH_HOST;
+  else {
+    if (strcmp(h, ghHostB)) {              // outro servidor de arquivos: zera o nível e o último IP dele
+      uint8_t i = indiceHost(ghHostB);
+      ipHost[i] = 0; nivelHost[i] = 0;
+      if (aberto == ghHostB) { tls.stop(); aberto = nullptr; }
+      strlcpy(ghHostB, h, sizeof ghHostB);
+    }
+    host = ghHostB;
+  }
+  memmove(dest, c, strlen(c) + 1);
+  return true;
 }
 
 // Segue os redirecionamentos até o manifesto; corpo com até ATU_MAX_MANIFESTO bytes. loc: ATU_LOC_MAX B.
@@ -2054,20 +2094,8 @@ static bool atuBuscar(char* loc, char* corpo, size_t& nCorpo) {
           resta -= (long)k;
         }
       }
-      if (loc[0] == '/') { cam = loc; continue; }   // mesmo servidor
-      char h[64]; const char* c;
-      if (!urlDividir(loc, h, sizeof h, &c)) return atuErroP(PSTR("Location inválido"));
-      if (!strcmp(h, GH_HOST)) host = GH_HOST;
-      else {
-        if (strcmp(h, ghHostB)) {          // outro servidor de arquivos: zera o nível e o último IP dele
-          uint8_t i = indiceHost(ghHostB);
-          ipHost[i] = 0; nivelHost[i] = 0;
-          if (aberto == ghHostB) { tls.stop(); aberto = nullptr; }
-          strlcpy(ghHostB, h, sizeof ghHostB);
-        }
-        host = ghHostB;
-      }
-      cam = c;
+      if (!atuRedirecionar(loc, host, aberto, loc)) return false;
+      cam = loc;
       continue;
     }
     if (st == 404) return atuErroP(PSTR("nenhuma versão publicada no canal %s"), atuTeste ? "de teste" : "estável");
@@ -2078,6 +2106,24 @@ static bool atuBuscar(char* loc, char* corpo, size_t& nCorpo) {
     return true;
   }
   return atuErroP(PSTR("redirecionamentos demais"));
+}
+
+// Busca e confere o manifesto. buf: ATU_LOC_MAX + ATU_MAX_MANIFESTO B (o Manifesto lido usa o começo dele).
+static bool atuObterManifesto(char* buf, Manifesto& out) {
+  size_t n = 0;
+  if (!atuBuscar(buf, buf + ATU_LOC_MAX, n)) return false;
+  tls.stop();
+  static_assert(sizeof(Manifesto) <= 512 && 512 + sizeof CHAVE_PUB_N + sizeof CHAVE_PUB_E <= ATU_LOC_MAX, "espaço");
+  Manifesto& m = *(Manifesto*)buf;
+  // a chave fica na flash; a BearSSL lê byte a byte (sem pgm_read): cópia no espaço livre do Location
+  uint8_t* kn = (uint8_t*)buf + 512;
+  memcpy_P(kn, CHAVE_PUB_N, sizeof CHAVE_PUB_N);
+  memcpy_P(kn + sizeof CHAVE_PUB_N, CHAVE_PUB_E, sizeof CHAVE_PUB_E);
+  br_rsa_public_key pk = {kn, sizeof CHAVE_PUB_N, kn + sizeof CHAVE_PUB_N, sizeof CHAVE_PUB_E};
+  AtuErro e = manifestoLer(buf + ATU_LOC_MAX, n, pk, m);
+  if (e != ATU_OK) return atuErroP(PSTR("%s"), atuErroTexto(e));
+  if (&out != &m) out = m;
+  return true;
 }
 
 static void verificarAtualizacao() {
@@ -2092,22 +2138,11 @@ static void verificarAtualizacao() {
   bool ok = false;
   // Location e manifesto só durante a verificação (heap); o Manifesto lido usa o espaço do Location
   char* loc = (char*)malloc(ATU_LOC_MAX + ATU_MAX_MANIFESTO);
-  size_t nCorpo = 0;
   tlsAtu = true;
   if (!loc) atuErroP(PSTR("sem memória (%u B livres)"), (unsigned)ESP.getFreeHeap());
-  else if (atuBuscar(loc, loc + ATU_LOC_MAX, nCorpo)) {
-    tls.stop();
-    static_assert(sizeof(Manifesto) <= ATU_LOC_MAX, "Manifesto cabe no espaço do Location");
+  else {
     Manifesto& m = *(Manifesto*)loc;
-    // a chave fica na flash; a BearSSL lê byte a byte (sem pgm_read): cópia no espaço livre do Location
-    uint8_t* kn = (uint8_t*)loc + 512;
-    static_assert(sizeof(Manifesto) <= 512 && 512 + sizeof CHAVE_PUB_N + sizeof CHAVE_PUB_E <= ATU_LOC_MAX, "espaço");
-    memcpy_P(kn, CHAVE_PUB_N, sizeof CHAVE_PUB_N);
-    memcpy_P(kn + sizeof CHAVE_PUB_N, CHAVE_PUB_E, sizeof CHAVE_PUB_E);
-    br_rsa_public_key pk = {kn, sizeof CHAVE_PUB_N, kn + sizeof CHAVE_PUB_N, sizeof CHAVE_PUB_E};
-    AtuErro e = manifestoLer(loc + ATU_LOC_MAX, nCorpo, pk, m);
-    if (e != ATU_OK) atuErroP(PSTR("%s"), atuErroTexto(e));
-    else {
+    if (atuObterManifesto(loc, m)) {
       ok = true;
       atuUltimaT = agoraParede();
       rtcGravar(5, atuUltimaT);
@@ -3010,6 +3045,7 @@ static void apiStatus() {
     j.fmt(PSTR("atu_det"), PSTR("%lu verificação(ões) · %lu falha(s) · última em %lu ms (handshake GitHub %lu ms) · chave %s"),
           (unsigned long)atuVezes, (unsigned long)atuFalhas, (unsigned long)atuDurMs, (unsigned long)atuHandshakeMs, CHAVE_PUB_ID);
     j.num(PSTR("travas"), travasSeguidas);
+    if (atuInstMsg[0]) j.texto(PSTR("atu_inst"), atuInstMsg);   // 0.7.4: resultado da última instalação
   }
   // Configuração salva
   uint32_t ca = crcAtual();
@@ -3270,6 +3306,17 @@ static void apiProtecao() {
 }
 
 // 0.7.2: atualização pelo GitHub. ?verificar=1 · ?liga=0|1 · ?auto=0|1 · ?canal=estavel|teste
+static void apiInstalar() {                // 0.7.4: POST
+  if (!autorizado()) return;
+  if (atuEstado != AT_NOVA) { responder(409, "nenhuma versão nova detectada: verifique antes"); return; }
+  if (!atuCabe) { responder(409, "maior que o espaço da OTA: grave antes o Atualizador"); return; }
+  if (WiFi.status() != WL_CONNECTED || modoAP || wifiTestando) { responder(409, "sem Wi-Fi"); return; }
+  registrar("atualização: instalação pedida pela página (%s)", server.client().remoteIP().toString().c_str());
+  responder(200, "reiniciando para instalar");
+  reiniciarEm = 0;
+  atuInstalarEm = millis() | 1;            // depois de a resposta sair
+}
+
 static void apiAtualizacao() {
   if (!autorizado()) return;
   if (server.hasArg("verificar")) {
@@ -3451,6 +3498,7 @@ static void iniciarWeb() {
   server.on("/api/wifi", HTTP_POST, apiWifi);
   server.on("/api/protecao", HTTP_GET, apiProtecao);
   server.on("/api/atualizacao", HTTP_GET, apiAtualizacao);   // 0.7.2
+  server.on("/api/instalar", HTTP_POST, apiInstalar);         // 0.7.4
   server.on("/api/cpu", HTTP_GET, apiCpu);
   server.on("/api/zerar", HTTP_POST, apiZerar);
   server.on("/api/servidores", HTTP_GET, apiServidores);
@@ -3530,6 +3578,216 @@ static void vigiarMemoria() {
   memVoltaAnterior = memVolta;             // 0.6.5: contexto da volta medida no começo da próxima
   memVolta = 0;
   memcpy(webRotaAnterior, webRota, sizeof webRota); webRota[0] = 0;   // 0.6.9
+}
+
+// ---------------------------------------------------------------------------
+// 0.7.4: instalação pelo GitHub (modo atualização). Medido em 01/12: o servidor de arquivos ignora o MFLN e
+// manda registros de 16 KB, mas responde a Range com o cabeçalho num registro e os dados em outro (dados +
+// 24 B): pedaços de 2 KB cabem no buffer de 4 KB mesmo que um dia ele junte os dois (~3,0 KB). Keep-alive:
+// 300 pedidos numa conexão só, sem fechamento. Link assinado vale ~1 h; 401/403/404/410 → pede de novo.
+// ---------------------------------------------------------------------------
+#define ATU_PEDACO        2048
+#define ATU_INST_PRAZO_MS (10UL * 60000UL)
+#define ATU_TENTATIVAS    4                // por pedaço
+
+static void atuMsg(PGM_P fmt, ...) {       // resultado da instalação: log, tela e memória RTC
+  va_list ap; va_start(ap, fmt); vsnprintf_P(atuInstMsg, sizeof atuInstMsg, fmt, ap); va_end(ap);
+  uint32_t r[RTC_N];
+  ESP.rtcUserMemoryRead(RTC_OFS, r, sizeof r);
+  memset(&r[9], 0, 64); memcpy(&r[9], atuInstMsg, strlen(atuInstMsg));
+  ESP.rtcUserMemoryWrite(RTC_OFS, r, sizeof r);
+  registrar("atualização: %s", atuInstMsg);
+}
+
+static void telaAtu(const char* l2, const char* l3) {
+  char l1[32]; snprintf_P(l1, sizeof l1, PSTR("Atualizando para %s"), atuM.versao[0] ? atuM.versao : "...");
+  logoDesenhar(saidaTFT, l1, l2, l3, FW_VERSAO);
+}
+
+static void atuCaminhoBin(char* cam) {
+  if (atuTeste) snprintf_P(cam, ATU_LOC_MAX, PSTR("/AlexLucs/BTC-Clock/releases/download/teste/%s"), atuM.arquivo);
+  else snprintf_P(cam, ATU_LOC_MAX, PSTR("/AlexLucs/BTC-Clock/releases/download/v%s/%s"), atuM.versao, atuM.arquivo);
+}
+
+// Um pedaço [ini, fim] do .bin, seguindo os redirecionamentos (host e cam passam a ser os do servidor de
+// arquivos). 1 = ok; 0 = erro (atuErro); -1 = link vencido ou recusado (pedir de novo pelo github.com).
+static int atuPedaco(const char*& host, const char*& aberto, char* cam, char* loc, uint32_t ini, uint32_t fim,
+                     uint8_t* dst) {
+  size_t len = fim - ini + 1;
+  for (uint8_t salto = 0; salto < ATU_SALTOS; salto++) {
+    if (aberto != host || !tls.connected()) {
+      if (!abrirTls(host, 443)) { atuErroP(PSTR("%s"), ultimoErro); return 0; }
+      aberto = host;
+    }
+    uint32_t prazo = millis() + PRAZO_REDE_MS + 4000;
+    int n = snprintf_P(trabalho, sizeof trabalho, PSTR(" HTTP/1.1\r\nHost: %s\r\nRange: bytes=%lu-%lu\r\nUser-Agent: BTC-Clock/" FW_VERSAO
+                       "\r\nAccept: */*\r\nConnection: keep-alive\r\n\r\n"), host, (unsigned long)ini, (unsigned long)fim);
+    size_t nc = strlen(cam);
+    if (tls.write((const uint8_t*)"GET ", 4) != 4 || tls.write((const uint8_t*)cam, nc) != nc ||
+        tls.write((const uint8_t*)trabalho, (size_t)n) != (size_t)n) { atuErroP(PSTR("envio para %s"), host); return 0; }
+    long tam, rIni; bool fechar, chunked;
+    int st = atuCabecalho(loc, ATU_LOC_MAX, tam, fechar, chunked, prazo, &rIni);
+    if (st == -2) { atuErroP(PSTR("Location maior que %u B"), ATU_LOC_MAX); return 0; }
+    if (st < 0) { atuErroP(PSTR("sem resposta de %s"), host); return 0; }
+    if (st == 301 || st == 302 || st == 303 || st == 307 || st == 308) {
+      if (!loc[0]) { atuErroP(PSTR("redirecionamento sem Location")); return 0; }
+      if (chunked || tam < 0 || tam > 2048 || fechar) { tls.stop(); aberto = nullptr; }
+      else if (tam > 0 && !lerBytes(trabalho, (size_t)tam > sizeof trabalho ? sizeof trabalho : (size_t)tam, prazo)) { tls.stop(); aberto = nullptr; }
+      if (!atuRedirecionar(loc, host, aberto, cam)) return 0;
+      continue;
+    }
+    if (st == 401 || st == 403 || st == 404 || st == 410) {
+      tls.stop(); aberto = nullptr;
+      if (host == GH_HOST) { atuErroP(PSTR("HTTP %d do github.com (arquivo %s)"), st, atuM.arquivo); return 0; }
+      atuErroP(PSTR("HTTP %d do servidor de arquivos (link vencido?)"), st);
+      return -1;
+    }
+    if (st != 206) { tls.stop(); aberto = nullptr; atuErroP(PSTR("HTTP %d de %s (esperado 206)"), st, host); return 0; }
+    if (chunked || tam != (long)len || rIni != (long)ini) {
+      tls.stop(); aberto = nullptr;
+      atuErroP(PSTR("pedaço diferente do pedido (%ld B em %ld; pedido %u B em %lu)"), tam, rIni, (unsigned)len, (unsigned long)ini);
+      return 0;
+    }
+    if (!lerBytes((char*)dst, len, prazo)) {
+      tls.stop(); aberto = nullptr;
+      char e[32]; int cod = tls.getLastSSLError(e, sizeof e);
+      atuErroP(PSTR("pedaço incompleto em %lu (TLS %d, %s)"), (unsigned long)ini, cod, e);
+      return 0;
+    }
+    if (fechar) { tls.stop(); aberto = nullptr; }
+    return 1;
+  }
+  atuErroP(PSTR("redirecionamentos demais"));
+  return 0;
+}
+
+// Relê da flash a imagem gravada pelo Updater (antes do end(), que é quem autoriza a cópia) e confere o
+// SHA-256. O Updater pode trocar o byte 2 (modo da flash) no cabeçalho: na conta entra o original.
+static bool atuReler(uint8_t byte2, uint8_t* tmp) {
+  uint32_t tam = atuM.tamanho;
+  uint32_t inicio = FS_start - 0x40200000 - ((tam + FLASH_SECTOR_SIZE - 1) & ~(uint32_t)(FLASH_SECTOR_SIZE - 1));
+  br_sha256_context h;
+  br_sha256_init(&h);
+  for (uint32_t off = 0; off < tam; off += ATU_PEDACO) {
+    uint32_t k = tam - off < ATU_PEDACO ? tam - off : ATU_PEDACO;
+    if (!ESP.flashRead(inicio + off, (uint32_t*)tmp, (k + 3) & ~3u)) return atuErroP(PSTR("leitura da flash em 0x%lx"), (unsigned long)(inicio + off));
+    if (off == 0) tmp[2] = byte2;
+    br_sha256_update(&h, tmp, k);
+    yield();
+  }
+  uint8_t hash[32];
+  br_sha256_out(&h, hash);
+  if (memcmp(hash, atuM.sha256, 32)) return atuErroP(PSTR("a imagem relida da flash não confere com o manifesto"));
+  return true;
+}
+
+static bool instalar() {
+  uint32_t t0 = millis();
+  char* buf = (char*)malloc(ATU_LOC_MAX + ATU_MAX_MANIFESTO);   // manifesto; depois, o Location
+  char* cam = (char*)malloc(ATU_LOC_MAX);
+  uint8_t* ped = (uint8_t*)malloc(ATU_PEDACO);
+  bool ok = false;
+  tlsAtu = true;
+  atuErro[0] = 0;
+  do {
+    if (!buf || !cam || !ped) { atuErroP(PSTR("sem memória (%u B livres)"), (unsigned)ESP.getFreeHeap()); break; }
+    telaAtu("Conferindo a versão...", "Não desligue o relógio");
+    if (!atuObterManifesto(buf, atuM)) break;
+    telaAtu("Conferindo a versão...", "Não desligue o relógio");   // agora com o número da versão
+    if (versaoComparar(atuM.versao, FW_VERSAO) <= 0) { atuErroP(PSTR("a publicada (%s) não é mais nova"), atuM.versao); break; }
+    if (atuM.config > CFG_VERSAO) { atuErroP(PSTR("configuração da %s incompatível"), atuM.versao); break; }
+    if (atuM.tamanho > ESP.getFreeSketchSpace()) { atuErroP(PSTR("%lu B: maior que o espaço da OTA (grave antes o Atualizador)"), (unsigned long)atuM.tamanho); break; }
+    if (!Update.begin(atuM.tamanho)) { atuErroP(PSTR("Update.begin: %s"), Update.getErrorString().c_str()); break; }
+    registrar("atualização: baixando %s (%lu B)", atuM.versao, (unsigned long)atuM.tamanho);
+    atuCaminhoBin(cam);
+    const char* host = GH_HOST;
+    const char* aberto = nullptr;
+    br_sha256_context h;
+    br_sha256_init(&h);
+    uint32_t off = 0, pedidos = 0, refeitos = 0;
+    uint8_t tent = 0, byte2 = 0, pctMostrado = 255;
+    bool falhou = false;
+    while (off < atuM.tamanho) {
+      if (millis() - t0 > ATU_INST_PRAZO_MS) { atuErroP(PSTR("prazo de 10 min esgotado em %lu de %lu B"), (unsigned long)off, (unsigned long)atuM.tamanho); falhou = true; break; }
+      uint32_t fim = off + ATU_PEDACO > atuM.tamanho ? atuM.tamanho - 1 : off + ATU_PEDACO - 1;
+      int r = atuPedaco(host, aberto, cam, buf, off, fim, ped);
+      pedidos++;
+      if (r == 1) {
+        size_t len = fim - off + 1;
+        if (off == 0) {
+          if (ped[0] != 0xE9) { atuErroP(PSTR("o arquivo não é uma imagem do ESP8266")); falhou = true; break; }
+          byte2 = ped[2];
+        }
+        br_sha256_update(&h, ped, len);
+        if (Update.write(ped, len) != len) { atuErroP(PSTR("gravação: %s"), Update.getErrorString().c_str()); falhou = true; break; }
+        off += len; tent = 0;
+        uint8_t pct = (uint8_t)((uint64_t)off * 100 / atuM.tamanho);
+        if (pct / 5 != pctMostrado / 5 || pctMostrado == 255) {
+          pctMostrado = pct;
+          char l2[24]; snprintf_P(l2, sizeof l2, PSTR("Baixando: %u%%"), pct);
+          telaAtu(l2, "Não desligue o relógio");
+        }
+        continue;
+      }
+      tls.stop(); aberto = nullptr;
+      if (r < 0) { host = GH_HOST; atuCaminhoBin(cam); }       // link vencido: de novo pelo github.com
+      if (++tent >= ATU_TENTATIVAS) { falhou = true; break; }
+      refeitos++;
+      registrar("atualização: pedaço em %lu falhou (%s); tentativa %u", (unsigned long)off, atuErro, tent + 1);
+      delay(1000UL * tent);
+    }
+    tls.stop();
+    if (falhou) break;
+    uint8_t hash[32];
+    br_sha256_out(&h, hash);
+    if (memcmp(hash, atuM.sha256, 32)) { atuErroP(PSTR("o arquivo baixado não confere com o manifesto")); break; }
+    telaAtu("Conferindo a gravação...", "Não desligue o relógio");
+    if (!atuReler(byte2, ped)) break;
+    if (!Update.end()) { atuErroP(PSTR("Update.end: %s"), Update.getErrorString().c_str()); break; }
+    registrar("atualização: %lu B em %lu pedidos (%lu refeitos), %lu s", (unsigned long)atuM.tamanho, (unsigned long)pedidos,
+              (unsigned long)refeitos, (unsigned long)((millis() - t0) / 1000));
+    ok = true;
+  } while (false);
+  tls.stop();
+  tlsAtu = false;
+  free(buf); free(cam); free(ped);
+  return ok;
+}
+
+static void setupAtualizacao() {
+  pinMode(PINO_GPIO4, INPUT_PULLUP);
+  tls.reservarPilha();
+  carregarConfig();
+  analogWriteRange(1023);
+  analogWrite(PINO_LUZ, 1023);
+  iniciarTela();
+  aplicarBrilho(brilho);
+  registrar("%s %s: modo atualização, partida %lu", FW_NOME, FW_VERSAO, (unsigned long)boots);
+  telaAtu("Conectando ao Wi-Fi...", "Não desligue o relógio");
+  iniciarWifi();
+  bool ok = false;
+  if (WiFi.status() != WL_CONNECTED || modoAP) atuErroP(PSTR("sem Wi-Fi"));
+  else {
+    ajustarServidoresDns(true);
+    ok = instalar();
+  }
+  if (ok) {
+    atuMsg(PSTR("%s instalada (antes %s)"), atuM.versao, FW_VERSAO);
+    telaAtu("Gravado. Reiniciando...", "Não desligue o relógio");
+    delay(1500);
+    reiniciarPor(MR_OTA);                  // o eboot copia a imagem nova na partida
+  }
+  atuMsg(PSTR("não instalada: %s"), atuErro);
+  logoDesenhar(saidaTFT, "Atualização não instalada", atuErro, "O firmware atual continua", FW_VERSAO);
+  delay(6000);
+  reiniciarPor(MR_ATU);                    // sem o pedido na RTC: partida normal, no firmware atual
+}
+
+// Pedido da página: reinicia em modo atualização
+static void pedirInstalacao() {
+  rtcGravar(6, RTC_ATU_PEDIDO);
+  registrar("atualização: reiniciando para instalar %s", atuM.versao);
+  reiniciarPor(MR_ATU);
 }
 
 // 0.7.2: com 60 s de partida a contagem de travamentos zera (no modo seguro também: "Reiniciar" volta ao normal)
@@ -3637,6 +3895,7 @@ void setup() {
   Serial.begin(115200, SERIAL_8N1, SERIAL_TX_ONLY);   // 0.4.5: só envio (log no USB-TTL); sem o buffer de recepção no heap
   contarBoot();
   if (modoSeguro) { setupSeguro(); return; }   // 0.7.2
+  if (modoAtualizacao) { setupAtualizacao(); return; }   // 0.7.4 (não volta: reinicia no fim)
   pinMode(PINO_GPIO4, INPUT_PULLUP);       // sem peça ligada; só evita pino solto
   tls.reservarPilha();                     // 0.5.1: pilha da BearSSL (6 KB) fixa, no começo do heap
   carregarConfig();                        // antes da tela (brilho, inicialização) e do Wi-Fi
@@ -3650,6 +3909,9 @@ void setup() {
   registrar("%s %s, partida %lu, reset: %s", FW_NOME, FW_VERSAO, (unsigned long)boots,
             ESP.getResetReason().c_str());
   registrarPartida();                      // 0.6.9: desligado antes de 10 s na partida anterior? senha na tela
+  if (motivoUltimo == MR_OTA || motivoUltimo == MR_ATU) {
+    if (atuInstMsg[0]) registrar("atualização: última instalação: %s", atuInstMsg);
+  }
   if (travasSeguidas) registrar("partida depois de um travamento (%lu seguido(s); %u levam ao modo seguro)",
                                 (unsigned long)travasSeguidas, TRAVAS_MODO_SEGURO);
 
@@ -3716,4 +3978,5 @@ void loop() {
   if (reiniciarEm && (int32_t)(millis() - reiniciarEm) >= 0) {
     reiniciarPor(MR_WEB);
   }
+  if (atuInstalarEm && desde(atuInstalarEm) >= 500) pedirInstalacao();   // 0.7.4
 }
