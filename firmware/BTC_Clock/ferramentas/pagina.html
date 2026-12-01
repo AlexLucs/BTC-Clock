@@ -94,7 +94,7 @@ details summary{cursor:pointer;color:#aaa;margin-top:8px}
 <div class="linha"><button id="atv" onclick="verificar()">Verificar agora</button>
 <span class="rot">Canal</span><select id="atc" onchange="cmd('/api/atualizacao?canal='+this.value)"><option value="estavel">Estável</option><option value="teste">Teste</option></select></div>
 <div class="linha"><label><input type="checkbox" id="atl" onchange="verifLiga(this)"> Verificar atualizações (uma vez por dia)</label></div>
-<div class="linha"><label title="A instalação automática chega na 0.7.5; a escolha já fica salva."><input type="checkbox" id="ata" onchange="cmd('/api/atualizacao?auto='+(this.checked?1:0))"> Atualização automática (de madrugada)</label><span class="dica">instala sozinho a partir da 0.7.5</span></div>
+<div class="linha"><label><input type="checkbox" id="ata" onchange="cmd('/api/atualizacao?auto='+(this.checked?1:0))"> Atualização automática</label><span class="dica">versão nova instalada sozinha entre 02:00 e 05:00</span></div>
 <div class="dica">Conferida pela assinatura (chave <span id="atk"></span>); salve para manter as opções.</div></section>
 
 <section><h2>Sistema</h2>
@@ -203,7 +203,7 @@ let s;if(j.atu_verificando)s='verificando…';else if(nova)s='<b>versão '+esc(j
 else if(j.atu_estado==='em_dia')s='<span class="ok">em dia</span>';else if(j.atu_estado==='erro')s='<span class="ruim">a verificação falhou</span>';else s='ainda não verificado';
 $('ats').innerHTML=s;$('atv').disabled=!!j.atu_verificando;
 let d=[];if(j.atu_ultima)d.push('última: '+esc(j.atu_ultima));d.push('próxima: '+esc(j.atu_proxima||'-'));
-$('atu').innerHTML=d.join(' · ');$('ate').textContent=j.atu_erro||'';$('ati').textContent=j.atu_inst?'Última instalação: '+j.atu_inst:'';
+$('atu').innerHTML=d.join(' · ');$('ate').textContent=j.atu_erro||'';$('ati').textContent=[j.atu_auto_txt?j.atu_auto_txt.charAt(0).toUpperCase()+j.atu_auto_txt.slice(1):'',j.atu_inst?'Última instalação: '+j.atu_inst:''].filter(x=>x).join(' · ');
 const b=$('atb');if(!nova){b.style.display='none';return}b.style.display='';
 if(instalando)return;
 b.innerHTML='Versão nova: <b>'+esc(j.atu_versao)+'</b>'+(j.atu_notas?' — '+esc(j.atu_notas):'')+' '+

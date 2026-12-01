@@ -15,6 +15,9 @@
 // TLS), confere de novo o manifesto assinado, baixa o .bin em pedaços de 2 KB por Range (cabem no buffer
 // TLS de 4 KB), confere o SHA-256 do que chegou e o da flash relida, e só então libera a cópia pelo eboot.
 // Qualquer falha antes disso: reinício no firmware atual, intacto. Resultado na memória RTC.
+// 0.7.5: atualização automática (opção): versão nova detectada é instalada entre 02:00 e 05:00, no máximo
+// uma tentativa automática por dia. Resposta da página que passa de 2 s (navegador que não lê) é cortada:
+// até a 0.7.4 cada parte esperava até 5 s, e um GET /api/log parou o loop 21 s (01/12 19:21).
 // 0.7.1: senha da tela de acesso em fonte grande (PS28, embaixo de "Senha:"); senha na tela por 1 min.
 // 0.7.0: tela de acesso "Acesse <IP> / Usuário: admin / Senha: ..." por 3 min; o mesmo firmware não é
 // gravado de novo (página: versão escrita no arquivo; firmware: arquivo idêntico ao atual).
@@ -128,7 +131,7 @@ size_t umm_get_oom_count(void);            // pedidos de memória recusados
 // Configuração fixa (a página de configuração entra na fase 4)
 // ---------------------------------------------------------------------------
 #define FW_NOME   "BTC Clock"
-#define FW_VERSAO "0.7.4"
+#define FW_VERSAO "0.7.5"
 
 static const char ADMIN_USER[] = "admin";
 
@@ -286,6 +289,11 @@ static uint32_t webCortadas = 0, webRecusas = 0, webRecusaT = 0, webRecusaMs = 0
 static uint32_t webOutroSite = 0, webOutroSiteMs = 0;   // 0.6.9: pedidos de outro site recusados (403)
 static char     webRota[28] = "", webRotaAnterior[28] = "", loopMaxRota[28] = "";   // 0.6.9: rota da volta
 static uint32_t voltaLongaLogMs = 0;
+// 0.7.5: resposta da página com prazo total (navegador que não lê não segura mais o loop)
+#define WEB_PARTE_MS   1500                // prazo por parte (o core usa 5 s: HTTP_MAX_SEND_WAIT)
+#define WEB_ENVIO_MS   2000                // resposta inteira; passou disso, a conexão é cortada
+static uint32_t webEnvioMs = 0, webCortesEnvio = 0;
+static bool     webEnvioCortado = false, webEnvioIniciado = false;
 TlsEnxuto tls;                     // uma conexão TLS por vez (memória): WebSocket ou histórico
 
 static bool     redesenhar = true;
@@ -572,11 +580,16 @@ static void registrarP(PGM_P fmt, ...) {
 // (até a 0.7.1 só as 4 primeiras: as outras só valem com o 2º mágico, senão seriam lixo)
 enum MotivoReinicio : uint32_t { MR_NENHUM, MR_WEB, MR_VIGIA, MR_OTA, MR_ATU };   // 0.7.4: MR_ATU = modo atualização
 static uint32_t reiniciosVigia = 0, motivoUltimo = MR_NENHUM;
-#define RTC_N 25
+#define RTC_N 27
 #define RTC_MAGICO2 0x32373230UL           // "0272"
 // 0.7.4: [6] pedido de instalação (RTC_ATU_PEDIDO), [8] mágico 0274, [9..24] resultado da última instalação
 #define RTC_MAGICO3 0x34373230UL           // "0274"
 #define RTC_ATU_PEDIDO 0x50555441UL        // "ATUP"
+// 0.7.5: [25] dia (local, desde 1970) da última tentativa automática, [26] mágico 0275
+#define RTC_MAGICO4 0x35373230UL           // "0275"
+#define ATU_AUTO_H0 2                      // janela da instalação automática: 02:00 a 05:00
+#define ATU_AUTO_H1 5
+static uint32_t atuAutoDia = 0;
 static bool modoAtualizacao = false;
 static char atuInstMsg[64] = "";           // resultado da última instalação (sobrevive ao reinício, não à falta de energia)
 
@@ -587,6 +600,8 @@ static void contarBoot() {
   if (r[7] != RTC_MAGICO2) { r[4] = r[5] = r[6] = 0; r[7] = RTC_MAGICO2; }
   if (r[8] != RTC_MAGICO3) { memset(&r[9], 0, 64); r[8] = RTC_MAGICO3; }
   memcpy(atuInstMsg, &r[9], 63); atuInstMsg[63] = 0;
+  if (r[26] != RTC_MAGICO4) { r[25] = 0; r[26] = RTC_MAGICO4; }
+  atuAutoDia = r[25];
   r[1]++;
   boots = r[1];
   reiniciosVigia = r[2];
@@ -2614,6 +2629,7 @@ static void recusarOutroSite() {
 
 static bool autorizado(bool sempre = false) {
   memVolta |= MV_WEB;                      // 0.6.4: contexto do registro de mínimo de memória
+  webEnvioMs = millis() | 1; webEnvioCortado = false; webEnvioIniciado = false;   // 0.7.5: prazo da resposta
   if (!sempre && ESP.getFreeHeap() < WEB_HEAP_MIN) {   // 0.6.7: sem montar nada, resposta curta
     if (!webRecusaMs || desde(webRecusaMs) > 60000)
       registrar("página: pedido recusado, pouca memória (%u B livres)", (unsigned)ESP.getFreeHeap());
@@ -2641,6 +2657,20 @@ static bool autorizado(bool sempre = false) {
 }
 
 // JSON enviado em partes de 256 B (não monta a resposta inteira na memória)
+// Só nas respostas em partes (status, log, redes): o prazo curto vale durante elas e o do core volta no
+// fim (a gravação de firmware pode vir depois na mesma conexão e lê com o prazo do cliente)
+static void webEnviar(const char* p, size_t n) {   // 0.7.5: n == 0 encerra a resposta
+  if (webEnvioCortado) return;
+  if (!webEnvioIniciado) { webEnvioIniciado = true; server.client().setTimeout(WEB_PARTE_MS); }
+  if (n) server.sendContent(p, n); else server.sendContent("");
+  if (desde(webEnvioMs) > WEB_ENVIO_MS) {
+    webEnvioCortado = true; webCortesEnvio++;
+    server.client().abort();               // o navegador refaz na próxima consulta
+    return;
+  }
+  if (!n) server.client().setTimeout(HTTP_MAX_SEND_WAIT);
+}
+
 struct EnvioJson {
   char* const b = trabalho;                // fora da pilha (ver "trabalho")
   size_t n = 0;
@@ -2651,7 +2681,7 @@ struct EnvioJson {
       b[n++] = *s++;
     }
   }
-  void descarregar() { if (n) { server.sendContent(b, n); n = 0; } }
+  void descarregar() { if (n) { webEnviar(b, n); n = 0; } }
   void brutoP(PGM_P s) { char c; while ((c = (char)pgm_read_byte(s++))) { if (n >= sizeof trabalho) descarregar(); b[n++] = c; } }
   void chave(PGM_P k) { bruto(primeiro ? "{\"" : ",\""); primeiro = false; brutoP(k); bruto("\":"); }
   void texto(PGM_P k, const char* v) {
@@ -2673,7 +2703,7 @@ struct EnvioJson {
     va_list ap; va_start(ap, f); vsnprintf_P(t, sizeof t, f, ap); va_end(ap);
     texto(k, t);
   }
-  void fim() { bruto("}"); descarregar(); server.sendContent(""); }
+  void fim() { bruto("}"); descarregar(); webEnviar("", 0); }
 };
 
 // "364.277" (reais inteiros, com ponto de milhar)
@@ -2921,8 +2951,8 @@ static void apiStatus() {
   j.num(PSTR("heap_oom"), umm_get_oom_count());
   {                                        // 0.6.7: proteções da página
     char h[20]; h[0] = 0; if (webRecusaMs) horaEvento(webRecusaT, webRecusaMs, h, sizeof h);
-    if (webRecusaMs) j.fmt(PSTR("web_recusa"), PSTR("por memória %lu (última %s) · conexões a mais cortadas %lu · de outro site %lu"), (unsigned long)webRecusas, h, (unsigned long)webCortadas, (unsigned long)webOutroSite);
-    else j.fmt(PSTR("web_recusa"), PSTR("por memória 0 · conexões a mais cortadas %lu · de outro site %lu"), (unsigned long)webCortadas, (unsigned long)webOutroSite);
+    if (webRecusaMs) j.fmt(PSTR("web_recusa"), PSTR("por memória %lu (última %s) · conexões a mais cortadas %lu · de outro site %lu · envio lento cortado %lu"), (unsigned long)webRecusas, h, (unsigned long)webCortadas, (unsigned long)webOutroSite, (unsigned long)webCortesEnvio);
+    else j.fmt(PSTR("web_recusa"), PSTR("por memória 0 · conexões a mais cortadas %lu · de outro site %lu · envio lento cortado %lu"), (unsigned long)webCortadas, (unsigned long)webOutroSite, (unsigned long)webCortesEnvio);
   }
   jsonTempos(j, PSTR("loop"), stLoop, 1);   // mais de 99% das voltas são ociosas: P99,9 mostra as com desenho/rede
   if (loopMaxMs) {                         // 0.6.5: a volta mais longa, com hora e o que ela fez
@@ -3046,6 +3076,12 @@ static void apiStatus() {
           (unsigned long)atuVezes, (unsigned long)atuFalhas, (unsigned long)atuDurMs, (unsigned long)atuHandshakeMs, CHAVE_PUB_ID);
     j.num(PSTR("travas"), travasSeguidas);
     if (atuInstMsg[0]) j.texto(PSTR("atu_inst"), atuInstMsg);   // 0.7.4: resultado da última instalação
+    if (atuAuto && atuEstado == AT_NOVA && atuCabe) {           // 0.7.5
+      time_t tt = time(nullptr);
+      uint32_t dia = tt > 1700000000 ? (uint32_t)((tt + FUSO_S) / 86400) : 0;
+      if (dia && dia == atuAutoDia) j.fmt(PSTR("atu_auto_txt"), PSTR("instalação automática da %s: tentada hoje; de novo amanhã entre 02:00 e 05:00"), atuM.versao);
+      else j.fmt(PSTR("atu_auto_txt"), PSTR("instalação automática da %s entre 02:00 e 05:00"), atuM.versao);
+    }
   }
   // Configuração salva
   uint32_t ca = crcAtual();
@@ -3079,13 +3115,13 @@ static void apiLog() {
         char c[24];
         int m = snprintf_P(c, sizeof c, PSTR("[%02d/%02d %02d:%02d:%02d]"), lt.tm_mday, lt.tm_mon + 1, lt.tm_hour,
                            lt.tm_min, lt.tm_sec);
-        server.sendContent(c, m);
+        webEnviar(c, m);
         p += i + 2; k -= i + 2;
       }
     }
-    server.sendContent(p, k);
+    webEnviar(p, k);
   });
-  server.sendContent("");
+  webEnviar("", 0);
 }
 
 #define responder(cod, txt) server.send_P(cod, PSTR("text/plain; charset=utf-8"), PSTR(txt))
@@ -3244,18 +3280,18 @@ static void apiRedes() {                  // procura redes (~2 s; a cotação es
   server.sendHeader(F("Cache-Control"), F("no-store"));
   server.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server.send(200, F("application/json"), "");
-  server.sendContent("[");
+  webEnviar("[", 1);
   for (int i = 0, k = 0; i < n && k < 20; i++) {
     if (!WiFi.SSID(i).length()) continue;
     char e[70]; jsonEsc(e, sizeof e, WiFi.SSID(i).c_str());
     int m = snprintf_P(trabalho, sizeof trabalho, PSTR("%s{\"ssid\":\"%s\",\"rssi\":%d,\"canal\":%d,\"aberta\":%s}"),
                        k ? "," : "", e, WiFi.RSSI(i), WiFi.channel(i),
                        WiFi.encryptionType(i) == ENC_TYPE_NONE ? "true" : "false");
-    server.sendContent(trabalho, m);
+    webEnviar(trabalho, m);
     k++;
   }
-  server.sendContent("]");
-  server.sendContent("");
+  webEnviar("]", 1);
+  webEnviar("", 0);
   WiFi.scanDelete();
 }
 
@@ -3333,7 +3369,7 @@ static void apiAtualizacao() {
   }
   if (server.hasArg("auto")) {
     atuAuto = server.arg("auto") != "0";
-    registrar("atualização: automática %s", atuAuto ? "ligada (instala a partir da 0.7.5)" : "desligada");
+    registrar("atualização: automática %s", atuAuto ? "ligada (versão nova instalada entre 02:00 e 05:00)" : "desligada");
   }
   if (server.hasArg("canal")) {
     bool t = server.arg("canal") == "teste";
@@ -3783,6 +3819,27 @@ static void setupAtualizacao() {
   reiniciarPor(MR_ATU);                    // sem o pedido na RTC: partida normal, no firmware atual
 }
 
+// 0.7.5: atualização automática. Versão nova (que cabe) com a opção ligada: instala entre 02:00 e 05:00,
+// no máximo uma tentativa automática por dia (o dia fica na RTC: uma falha não vira repetição em laço).
+static void pedirInstalacao();
+static void vigiarAutomatica() {
+  static uint32_t conferidoMs = 0;
+  if (conferidoMs && desde(conferidoMs) < 30000) return;   // confere a cada 30 s
+  conferidoMs = millis() | 1;
+  if (!atuAuto || atuEstado != AT_NOVA || !atuCabe || atuPendente || atuVerificando || atuInstalarEm) return;
+  if (WiFi.status() != WL_CONNECTED || modoAP || wifiTestando) return;
+  time_t t = time(nullptr);
+  if (t < 1700000000) return;
+  struct tm lt; localtime_r(&t, &lt);
+  if (lt.tm_hour < ATU_AUTO_H0 || lt.tm_hour >= ATU_AUTO_H1) return;
+  uint32_t dia = (uint32_t)((t + FUSO_S) / 86400);
+  if (dia == atuAutoDia) return;
+  atuAutoDia = dia;
+  rtcGravar(25, dia);
+  registrar("atualização automática: instalando %s", atuM.versao);
+  atuInstalarEm = millis() | 1;
+}
+
 // Pedido da página: reinicia em modo atualização
 static void pedirInstalacao() {
   rtcGravar(6, RTC_ATU_PEDIDO);
@@ -3974,6 +4031,7 @@ void loop() {
   vigiarPartida();                         // 0.6.9
   vigiarTravas();                          // 0.7.2
   vigiarAtualizacao();                     // 0.7.2: proteção desligada → momento sorteado
+  vigiarAutomatica();                      // 0.7.5
 
   if (reiniciarEm && (int32_t)(millis() - reiniciarEm) >= 0) {
     reiniciarPor(MR_WEB);
