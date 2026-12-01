@@ -1,4 +1,5 @@
-# Publica uma versão do BTC Clock quando uma tag vX.Y.Z é enviada.
+# Publica uma versão do BTC Clock: pelo botão "Run workflow" (aba Actions, informando a versão; o workflow
+# cria a tag) ou quando uma tag vX.Y.Z é enviada.
 #  1. compila com o ambiente fixado (build/compilar.sh)
 #  2. confere a versão escrita no .bin e, se houver, o MD5 esperado (firmware/md5_esperado.txt)
 #  3. assina o manifest.txt com o segredo BTC_CLOCK_CHAVE e confere com a chave pública do repositório
@@ -8,6 +9,14 @@
 name: Release
 
 on:
+  workflow_dispatch:
+    inputs:
+      versao:
+        description: "Versão (x.y.z, igual à escrita no firmware)"
+        required: true
+      notas:
+        description: "Notas (uma linha, até 200 caracteres)"
+        required: false
   push:
     tags: ["v*.*.*"]
 
@@ -24,13 +33,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Versão e notas da tag
+      - name: Versão e notas
         id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_VER: ${{ inputs.versao }}
+          IN_NOTAS: ${{ inputs.notas }}
         run: |
-          VER="${GITHUB_REF_NAME#v}"
-          echo "$VER" | grep -Eq '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$' || { echo "Tag inválida: $GITHUB_REF_NAME"; exit 1; }
-          git fetch -q --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
-          NOTAS="$(git tag -l --format='%(contents:subject)' "$GITHUB_REF_NAME" | tr -d '\r\n' | cut -c1-200)"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            VER="$(echo "$IN_VER" | tr -d ' v')"
+            NOTAS="$(echo "$IN_NOTAS" | tr -d '\r\n' | cut -c1-200)"
+          else
+            VER="${GITHUB_REF_NAME#v}"
+            git fetch -q --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+            NOTAS="$(git tag -l --format='%(contents:subject)' "$GITHUB_REF_NAME" | tr -d '\r\n' | cut -c1-200)"
+          fi
+          echo "$VER" | grep -Eq '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$' || { echo "Versão inválida: $VER"; exit 1; }
+          if gh release view "v$VER" >/dev/null 2>&1; then echo "A release v$VER já existe"; exit 1; fi
           [ -n "$NOTAS" ] || NOTAS="BTC Clock $VER"
           echo "ver=$VER" >> "$GITHUB_OUTPUT"
           { echo "notas<<FIM"; echo "$NOTAS"; echo "FIM"; } >> "$GITHUB_OUTPUT"
@@ -81,7 +100,8 @@ jobs:
         run: |
           VER="${{ steps.v.outputs.ver }}"
           ARQS="out/BTC_Clock_$VER.bin out/BTC_Clock_${VER}_fonte.zip out/manifest.txt"
-          gh release create "$GITHUB_REF_NAME" $ARQS --prerelease --verify-tag \
+          # com o botão, a tag vX.Y.Z é criada aqui, no commit compilado
+          gh release create "v$VER" $ARQS --prerelease --target "$GITHUB_SHA" \
             --title "BTC Clock $VER" --notes "$NOTAS"
           gh release delete teste --yes --cleanup-tag 2>/dev/null || true
           gh release create teste $ARQS --prerelease --target "$GITHUB_SHA" \
