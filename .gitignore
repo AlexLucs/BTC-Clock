@@ -1,0 +1,21 @@
+# Segredos: NUNCA no repositório
+chave_privada.txt
+*.key
+eeprom.bin
+flash_completa.bin
+sdk_rf_wifi.bin
+littlefs.bin
+backup_relogio_*/
+recursos.csv
+btc_relogio_estado.json
+
+# Gerados
+out/
+build_*/
+medicao_*.txt
+medicao_*.json
+bench_binance_*.txt
+__pycache__/
+*.pyc
+firmware/BTC_Clock/ferramentas/_*.h
+*.ppm
