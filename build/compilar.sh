@@ -42,10 +42,12 @@ if [ ! -d "$LIBS/TFT_eSPI" ]; then
   git clone -q --depth 1 --branch "$TFT_TAG" https://github.com/Bodmer/TFT_eSPI.git "$LIBS/TFT_eSPI"
 fi
 
-# ctags vazio: o código declara as funções antes do uso
+# ctags vazio: o código declara as funções antes do uso. O arduino-cli baixa o ctags de verdade quando
+# consegue (no GitHub Actions consegue) e os protótipos que ele gera ficam antes dos tipos: erro de
+# compilação. Os dois caminhos apontam para o vazio, com ou sem o ctags baixado.
 mkdir -p "$AMB/ctags"
 printf '#!/bin/sh\nexit 0\n' > "$AMB/ctags/ctags"; chmod +x "$AMB/ctags/ctags"
-echo "runtime.tools.ctags.path=$AMB/ctags" > "$HW/platform.local.txt"
+printf 'runtime.tools.ctags.path=%s\ntools.ctags.path=%s\n' "$AMB/ctags" "$AMB/ctags" > "$HW/platform.local.txt"
 
 cat > "$AMB/cli.yaml" <<EOF
 directories:
