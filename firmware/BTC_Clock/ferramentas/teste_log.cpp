@@ -1,0 +1,55 @@
+// 0.6.4: teste da hora certa no log, da hora do mínimo de memória, das durações e do texto da proteção de tela.
+// Uso: py extrair_log.py ; g++ -std=c++17 teste_log.cpp -o teste_log ; ./teste_log
+#include <cstdio>
+#include <cstring>
+#include <cstdint>
+#include <cstdarg>
+#include <ctime>
+#include <string>
+#include <cstdlib>
+#define PSTR(s) (s)
+#define snprintf_P snprintf
+static uint32_t ms_ = 0, parede = 0; static int protPasso = -1; static bool protLiga = true; static uint32_t protProximaMs = 0;
+static uint32_t millis() { return ms_; }
+static uint32_t agoraParede() { return parede; }
+#include "../anel.h"
+static AnelTexto<1536> logAnel;
+static std::string saida, prot;
+struct { void sendContent(const char* p, size_t k) { saida.append(p, k); } } server;
+struct { void textoP(const char*, const char* v) { prot = v; } void fmt(const char*, const char* f, long v) { char b[64]; snprintf(b, 64, f, v); prot = b; } } j;
+static uint32_t desde(uint32_t marca) { uint32_t d = millis() - marca; return d > 0xFFFFFC17UL ? 0 : d; }
+
+#include "_log.h"
+
+static int f = 0;
+#define OK(c, m) do { if (!(c)) { printf("FALHOU: %s\n", m); f++; } } while (0)
+int main() {
+  setenv("TZ", "<-03>3", 1); tzset();
+  char b[32];
+  duracao(56910, b, sizeof b); OK(!strcmp(b, "15 h 48 min"), b);
+  duracao(4901, b, sizeof b); OK(!strcmp(b, "1 h 21 min"), b);
+  duracao(45, b, sizeof b); OK(!strcmp(b, "45 s"), b);
+  // log: partida às 27/11 10:04:13 local (13:04:13 UTC); linhas aos 5 s e 9 s, NTP aos 9 s
+  const char* L[] = {"[+5s] BTC Clock 0.6.4, partida 3", "[+9s] IP 192.168.101.21", "[27/11 10:04:18] NTP sincronizado", "[+12x] estranho", "[+99999s] futuro"};
+  for (auto l : L) logAnel.acrescentar(l, strlen(l));
+  uint32_t boot = 1795784653;  // 27/11/2026 13:04:13 UTC
+  ms_ = 100000; parede = 0; saida.clear(); apiLogCorpo();
+  OK(saida.find("[+5s] BTC") == 0, "sem NTP mantém +5s");
+  parede = boot + 100; saida.clear(); apiLogCorpo();
+  printf("%s", saida.c_str());
+  OK(saida.find("[27/11 10:04:18] BTC Clock 0.6.4") == 0, "+5s vira hora certa");
+  OK(saida.find("[27/11 10:04:22] IP") != std::string::npos, "+9s");
+  OK(saida.find("[+12x] estranho") != std::string::npos, "formato estranho intacto");
+  OK(saida.find("[+99999s] futuro") != std::string::npos, "posterior ao tempo ligado intacto");
+  // horaEvento: evento antes do NTP (t=0) com marca aos 5 s
+  parede = 0; horaEvento(0, 5001, b, sizeof b); OK(!strcmp(b, "+5s"), b);
+  parede = boot + 100; horaEvento(0, 5001, b, sizeof b); OK(!strcmp(b, "27/11 10:04"), b);
+  horaEvento(boot + 3600, 1, b, sizeof b); OK(!strcmp(b, "27/11 11:04"), b);
+  // proteção
+  ms_ = 1000; protProximaMs = 1000 + 166UL * 60000 - 5000; protecaoTxt(); OK(prot == "Próxima passada em 166 min.", prot.c_str());
+  protProximaMs = 1000 + 30000; protecaoTxt(); OK(prot == "Próxima passada em menos de 1 min.", prot.c_str());
+  protProximaMs = 1000 + 60000; protecaoTxt(); OK(prot == "Próxima passada em 1 min.", prot.c_str());
+  protProximaMs = 1000 + 60001; protecaoTxt(); OK(prot == "Próxima passada em 2 min.", prot.c_str());
+  protPasso = 3; protecaoTxt(); OK(prot == "Passada em andamento.", prot.c_str());
+  printf(f ? "%d falha(s)\n" : "todos os testes passaram\n", f); return f != 0;
+}

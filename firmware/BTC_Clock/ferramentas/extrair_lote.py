@@ -1,0 +1,21 @@
+"""Extrai do BTC_Clock.ino o lote do histórico (0.6.6: um passo por volta do loop) para o teste_lote.cpp
+(gera _lote.h). Uso: py extrair_lote.py ; g++ -std=c++17 -I.. teste_lote.cpp -o teste_lote ; ./teste_lote"""
+import os
+
+AQUI = os.path.dirname(os.path.abspath(__file__))
+s = open(os.path.join(AQUI, "..", "BTC_Clock.ino"), encoding="utf-8").read()
+
+def funcao(assinatura):
+    i = s.index(assinatura)
+    return s[i:s.index("\n}\n", i) + 3]
+
+partes = [s[s.index("struct Periodo {"):s.index("#define N_PERIODOS")], "#define N_PERIODOS (sizeof PERIODOS / sizeof PERIODOS[0])\n",
+          funcao("static void definirAbertura("), funcao("static bool buscarGrafico("), funcao("static bool aberturaPelasVelas("),
+          funcao("static bool buscarAbertura("), funcao("static void copiarDasFontes("),
+          s[s.index("static bool precisaBusca()"):s.index("\n", s.index("static bool precisaBusca()")) + 1]]
+i = s.index("static bool     loteAtivo")
+partes.append(s[i:s.index("static void buscarHistorico() {")])
+partes.append(funcao("static void buscarHistorico() {"))
+with open(os.path.join(AQUI, "_lote.h"), "w", encoding="utf-8") as f:
+    f.write("// Gerado por extrair_lote.py a partir do BTC_Clock.ino\n" + "\n".join(partes))
+print("_lote.h gerado")

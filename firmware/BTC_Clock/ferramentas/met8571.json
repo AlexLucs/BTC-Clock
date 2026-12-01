@@ -1,0 +1,1 @@
+{"conexoes": 1, "max_espera": 1, "cortadas": 0, "pedidos": [[1796156991.637, "GET", "/"], [1796156991.835, "GET", "/api/status"], [1796156991.989, "GET", "/api/log"]], "max_simult": 1}
