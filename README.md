@@ -2,8 +2,6 @@
 
 O **BTC Clock** é um relógio que funciona como painel do Bitcoin: mostra a cotação do BTC em reais (Binance), variação em 24 h ou no dia e até 3 gráficos de velas em rodízio. Funciona sozinho, sem computador ligado, e se atualiza pelo GitHub.
 
-> ⚠️ Firmware não oficial, feito para um aparelho específico. Use por sua conta e risco.
-
 ---
 
 ## Requisitos
