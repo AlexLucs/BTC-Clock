@@ -2,7 +2,7 @@
 // (0.6.5): partida, virada do dia com o stream contínuo, relógio adiantado em relação à Binance, sem
 // cotação 60 s depois da meia-noite, WebSocket fora na virada, buraco antes da meia-noite, abertura
 // pelas velas carregadas e liga/desliga da opção no meio do dia.
-// Uso: py extrair_dia.py ; g++ -std=c++17 -I.. teste_dia.cpp -o teste_dia ; ./teste_dia
+// Uso: py extrair_dia.py ; g++ -std=c++17 -I.. teste_dia.cpp ../tela.cpp -o teste_dia ; ./teste_dia
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -33,6 +33,8 @@ static void registrarP(const char* fmt, ...) {
 static void milhar(long long v, char* out, size_t n) { snprintf(out, n, "%lld", v); }
 static void duracao(uint32_t s, char* out, size_t n) { snprintf(out, n, "%u s", s); }
 #include "../graficos.h"
+#include "../pares.h"                 // 0.7.6
+#include "../tela.h"                  // precoBR (tela.cpp)
 #define MAX_VELAS MAX_VELAS_GRAF
 #define FUSO_S (-3 * 3600)
 static Grafico graf[MAX_GRAF];
@@ -63,7 +65,7 @@ static void zerar() {
 }
 // avança o relógio (parede e millis juntos) e roda o loop: conferirDia
 static void passar(uint32_t s) { paredeAgora += s; msAgora += s * 1000; conferirDia(); }
-static void cotacao(double p, uint32_t tE) { novaCotacao(p, p * 0.99, tE); }
+static void cotacao(double p, uint32_t tE) { novaCotacao(0, p, p * 0.99, tE); }   // 0.7.6: par 0 (Principal)
 
 int main() {
   setenv("TZ", "<-03>3", 1); tzset();
@@ -84,7 +86,7 @@ int main() {
   CONFERE(aberturaDia == 301234 && aberturaOrigem == AB_STREAM && !aberturaEsperaStream && !precisaAbertura);
   cotacao(305000, M29 + 1);
   CONFERE(aberturaDia == 301234);                      // a abertura não muda mais
-  int nLog = 0; for (auto& l : logs) if (strstr(l.c_str(), "abertura do dia 29/11: R$ 301234")) nLog++;
+  int nLog = 0; for (auto& l : logs) if (strstr(l.c_str(), "abertura do dia 29/11 (BTC/BRL): R$ 301.234")) nLog++;
   CONFERE(nLog == 1);
 
   // 3) relógio do relógio adiantado: virou aqui, mas a cotação ainda é de 23:59:59 na Binance

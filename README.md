@@ -1,107 +1,32 @@
 # BTC Clock
 
-O **BTC Clock** é um relógio que funciona como painel do Bitcoin: mostra a cotação do BTC em reais (Binance), variação em 24 h ou no dia e até 3 gráficos de velas em rodízio. Funciona sozinho, sem computador ligado, e se atualiza pelo GitHub.
+Firmware próprio para o Smart Weather Clock (ESP8266, tela ST7789 240×240): cotação do BTC em reais (Binance) e gráficos de velas; desde a 0.7.6, até 3 pares da Binance ao mesmo tempo (um por tela).
 
----
+## Estrutura
 
-## Requisitos
+| Pasta | Conteúdo |
+|---|---|
+| `firmware/BTC_Clock/` | Código do firmware |
+| `firmware/md5_esperado.txt` | `versão md5` do build conferido; o Actions recusa publicar se o MD5 for diferente |
+| `ferramentas/` | `assinar.py`, `gerar_chave.py`, `chave_publica.pem`, medições |
+| `build/compilar.sh` | Compilação com o ambiente fixado (arduino-cli 1.1.1, core esp8266 3.1.2, TFT_eSPI V2.5.43) |
+| `.github/workflows/release.yml` | Publica a release ao receber uma tag `vX.Y.Z` |
 
-- **Relógio BTC Clock** com o firmware instalado.
-- **Wi-Fi 2,4 GHz** com acesso à internet. Pode ser a rede principal ou a de convidados. Muitos roteadores isolam os aparelhos da rede de convidados, o que impede o acesso à página do relógio. Nesse caso, desligue o isolamento (opção com nomes como *isolamento de clientes* ou *AP isolation*) ou use a **rede principal**.
-- **Computador ou celular** com navegador, conectado à **mesma rede** do relógio, para a configuração.
-- **Nunca coloque o relógio na DMZ nem o exponha diretamente à internet.** A página tem senha, mas é HTTP simples e foi feita só para a rede local.
-- Recomendado: reservar um IP fixo para o relógio no roteador (reserva de DHCP pelo MAC, que aparece no Diagnóstico da página). O relógio também atende por `http://btc-clock.local`; se esse endereço não funcionar na sua rede, acesse pelo IP.
+## Publicar uma versão
 
-## Primeiro uso
+```
+git tag -a v0.7.3 -m "Resumo de uma linha (vai para as notas do manifesto)"
+git push origin v0.7.3
+```
 
-1. **Ligue o relógio na tomada.** Aparece o "B" com *Conectando a…* e a versão no canto.
-2. **Wi-Fi:** o relógio tenta as redes que já estão configuradas nele.
-   - Se nenhuma conectar, ele cria a rede **`BTC-Clock`**. A tela mostra o nome da rede, a senha e o endereço `http://192.168.4.1`. Conecte o celular ou o computador a essa rede, abra o endereço e entre com o usuário `admin` e a senha da tela. Na seção **Wi-Fi** da página, escolha a rede da sua casa. O relógio testa por até 25 s e só salva se conectar; depois a rede `BTC-Clock` some sozinha.
-3. **Senha:** cada aparelho tem a **própria senha aleatória** (formato `xxxx-xxxx-xxxx`). Enquanto ninguém entrou com ela, aparece na **tela de acesso**:
-   ```
-   Acesse 192.168.x.x
-   Usuário: admin
-   Senha:
-   abcd-efgh-jkmn
-   ```
-4. **Abra a página** `http://btc-clock.local` (ou `http://<IP do relógio>`) e entre com **`admin`** (minúsculo) e a senha. O navegador pode guardá-la.
-5. Ajuste o que quiser (veja abaixo) e toque em **Salvar configuração**.
+O Actions publica `v0.7.3` como **pré-release** e atualiza a release `teste` (canal de teste).
+Depois de testada, liberar no canal estável: editar a release, desmarcar *pre-release* e marcar *latest*.
 
-Quando o Wi-Fi conecta, a tela mostra *Buscando a cotação…* e, em poucos segundos, a primeira tela com dados.
+Endereços lidos pelo relógio:
+- estável: `https://github.com/AlexLucs/BTC-Clock/releases/latest/download/manifest.txt`
+- teste: `https://github.com/AlexLucs/BTC-Clock/releases/download/teste/manifest.txt`
 
-### Esqueci a senha
+## Segurança
 
-Nenhuma das formas exige abrir o aparelho:
-
-- **Pela tomada:** ligue o relógio, espere o "B" aparecer, **tire da tomada antes de 10 s** e ligue de novo. A senha fica 1 min na tela.
-- **Sem Wi-Fi:** com o roteador desligado (ou fora de alcance) por 3 min, a tela da rede `BTC-Clock` mostra a senha atual.
-
-## Usando a página de configuração
-
-**Regra geral:** cada ajuste vale **na hora**, sem botão de aplicar. Para que continue valendo depois de reiniciar ou de faltar energia, toque em **Salvar configuração** na barra do topo, que mostra se há mudanças não salvas.
-
-### Barra do topo
-- **Salvar configuração:** grava tudo o que foi mudado.
-- **Restaurar padrão:** volta tudo ao padrão de fábrica, esquece a rede configurada e **gera uma senha nova** (mostrada na página e na tela). Use só se quiser recomeçar do zero.
-- **Aviso de versão nova:** aparece aqui, com o botão **Instalar agora** (veja *Atualizações*).
-
-### Telas e rodízio
-O relógio alterna entre as telas escolhidas.
-- **Principal:** preço do BTC em reais e a variação. Escolha **24 h** ou **No dia (desde 00:00)**; no segundo caso, o painel mostra "VARIAÇÃO dd/mm". Defina por quantos segundos ela fica na tela, ou desmarque *mostrar* para tirá-la do rodízio.
-- **Gráficos:** marque **até 3 períodos** (1 h, 2 h, 4 h, 6 h, 12 h, 1 dia, 3 dias, 1 semana). O contador "N de 3" mostra quantos estão marcados; para trocar, desmarque um antes. Os gráficos aparecem sempre do menor para o maior período, todos com a mesma duração. No canto, a variação do período mostrado.
-- **Ordem:** *Principal, depois os gráficos* ou *Principal entre cada gráfico*.
-- **Sequência:** prévia de como fica o rodízio (ex.: Principal → 6 h → Principal → 1 dia ↻).
-
-Se a Binance ficar mais de 2 min sem responder, o painel fica âmbar e os números em cinza até a cotação voltar.
-
-### Tela
-- **Brilho:** pelo controle deslizante ou digitando o número (1 a 100).
-
-### Wi-Fi
-- **Procurar redes**, escolher a rede e digitar a senha. O relógio testa antes de salvar; se não conectar, continua na rede anterior. A página mostra a data da última troca.
-- **Esquecer:** apaga a rede configurada pela página.
-
-### Senha
-- **Gerar senha aleatória:** cria uma nova e mostra numa janela com **Copiar** e **Continuar com a senha nova** (entra sem pedir login de novo).
-- Ou escolha a sua: 8 a 32 caracteres, sem espaço, que caibam na tela.
-- A mesma senha vale para a página, para a rede `BTC-Clock` e para gravar firmware.
-
-### Servidores (Binance e DNS)
-Normalmente não é preciso mexer. Dá para escolher o servidor preferido da cotação e do histórico dos gráficos; se ele falhar, o relógio usa outro e volta a tentar o preferido a cada 30 min (o botão **Voltar ao escolhido agora** força a volta). O **DNS principal** (padrão 9.9.9.9) só é trocado se responder a um teste.
-
-### Processador
-- **80 ou 160 MHz.** 160 MHz deixa o desenho um pouco mais rápido, mas esquenta mais e limita o brilho a 50%. 80 MHz é suficiente.
-
-### Proteção de tela
-- Uma passada rápida por todas as cores na tela inteira (~10 s), para evitar marcas na tela. Ligue, escolha o intervalo em minutos e use **Testar agora** para ver.
-
-### Log e Status
-- **Log:** os últimos acontecimentos (conexões, atualizações, configuração salva).
-- **Status:** resumo do que está na tela e do estado da conexão; o **Diagnóstico**, recolhível, tem memória, rede, sinal do Wi-Fi e desempenho. **Zerar estatísticas** recomeça as medições.
-
-### Sistema
-- **Atualizar firmware:** gravação manual de um arquivo `.bin` (veja abaixo).
-- **Reiniciar:** reinicia o relógio (o que não foi salvo se perde).
-
-## Atualizações
-
-O relógio procura versões novas no GitHub sozinho. **Todo firmware baixado é conferido por assinatura digital**; um arquivo adulterado ou corrompido é recusado e o firmware atual continua.
-
-Na seção **Atualizações (GitHub)**:
-- **Verificar atualizações (uma vez por dia):** ligada por padrão. A verificação acontece durante a proteção de tela, com a faixa *Procurando atualizações* piscando. **Verificar agora** faz na hora.
-- **Instalar agora** (no aviso do topo): o relógio reinicia, baixa e confere a versão nova mostrando o andamento na tela e reinicia nela em alguns minutos. A configuração e a senha são mantidas.
-- **Atualização automática:** desligada por padrão. Ligada, instala sozinho a versão nova entre **02:00 e 05:00**, com no máximo uma tentativa por dia.
-- **Canal:** *estável* (versões liberadas) ou *teste* (versões novas, antes de liberadas).
-- Depois de mudar essas opções, **salve a configuração**.
-
-Se algo falhar (internet, assinatura, espaço), nada é gravado e o relógio volta ao firmware que já estava. A única etapa sensível é a cópia final, de poucos segundos: **não tire o relógio da tomada enquanto a tela de instalação estiver ativa.** O resultado da última instalação aparece no log e na página.
-
-### Atualização manual
-
-Em **Sistema → Atualizar firmware** (`http://<IP>/update`), escolha o `.bin` de uma [release](https://github.com/AlexLucs/BTC-Clock/releases) e confirme. A página informa o maior arquivo aceito e recusa arquivos inválidos ou a versão já instalada. Não desligue o relógio durante a gravação.
-
-## Se algo der errado
-
-- **Modo seguro:** se o firmware travar 3 vezes seguidas logo na partida, o relógio abre uma página mínima com *Atualizar firmware*, log e reiniciar, para gravar outra versão.
-- **Atualizador (`SDP_Atualizador`):** firmware mínimo que só serve para gravar outro firmware. Use sempre a versão mais recente.
-- **Adaptador USB-TTL (3,3 V):** último recurso, se nada responder. A porta USB do relógio só fornece energia; é preciso abrir o aparelho e ligar o adaptador nos pads TX, RX, GND e 3,3 V, com o GPIO0 no GND ao energizar.
+O manifesto é assinado (RSA-2048, PKCS#1 v1.5, SHA-256) com o segredo `BTC_CLOCK_CHAVE`; o relógio só grava um firmware cujo manifesto confira com a chave pública embutida nele.
+A chave privada não fica no repositório.

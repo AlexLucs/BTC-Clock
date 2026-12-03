@@ -98,7 +98,7 @@ static Tinta tintaTexto(const Face* f, const char* s) {       // getbbox(anchor=
 // Glifo posicionado, com o estado da leitura dos dados comprimidos (desenho por linhas)
 struct Colocado {
   const uint8_t* dados;
-  const uint8_t* p;      // próximo byte a ler
+  uint16_t n;            // próximo nibble a ler (a partir de dados; 0.7.6)
   int16_t x, y;
   int16_t prox;          // próxima linha do glifo a decodificar
   uint16_t resta;        // pixels restantes da sequência atual
@@ -197,10 +197,18 @@ static uint16_t linha565[W];   // mistura feita direto em RGB565 (economiza 720 
 
 typedef Colocado Leitor;
 
+static inline uint8_t lerNibble(Leitor& L) {
+  uint8_t b = LER8(L.dados + (L.n >> 1));
+  return (L.n++ & 1) ? (b & 15) : (b >> 4);
+}
+
+// 0.7.6: alfa 0 ou 15 + comprimento-1 em grupos de 3 bits; outro alfa = 1 pixel (gerar_fontes.py)
 static inline void lerSequencia(Leitor& L) {
-  uint8_t b = LER8(L.p++);
-  L.a = b >> 4;
-  L.resta = (b & 15) == 15 ? 16 + LER8(L.p++) : (b & 15) + 1;
+  L.a = lerNibble(L);
+  if (L.a != 0 && L.a != 15) { L.resta = 1; return; }
+  uint16_t m = 0; uint8_t d = 0, v;
+  do { v = lerNibble(L); m |= (uint16_t)(v & 7) << d; d += 3; } while (v & 8);
+  L.resta = m + 1;
 }
 
 static void pularPixels(Leitor& L, uint32_t n) {
@@ -213,7 +221,7 @@ static void pularPixels(Leitor& L, uint32_t n) {
 
 static void desenharRegiao(Saida& s, int y0, int y1) {
   for (uint8_t i = 0; i < nCena; i++) {
-    cena[i].p = cena[i].dados; cena[i].resta = 0; cena[i].a = 0; cena[i].prox = cena[i].y;
+    cena[i].n = 0; cena[i].resta = 0; cena[i].a = 0; cena[i].prox = cena[i].y;
   }
   s.inicio(0, y0, W, y1 - y0 + 1);
   for (int y = y0; y <= y1; y++) {
@@ -353,14 +361,26 @@ static void composto(const ParFaces* pares, uint8_t nPares, const Parte* partes,
 
 // _numero: 512345.0 -> "512.345". Sem printf de ponto flutuante (economiza ~5 KB de
 // flash e bastante pilha); só inteiros.
-static void numeroBR(double v, char* out, size_t n) {
-  char tmp[24];
-  long long r = llround(v);
-  snprintf(tmp, sizeof tmp, "%lld", r);
+// 0.7.6: com casas decimais (vírgula), arredondado em inteiros: 3123.44 com 1 casa -> "3.123,4"
+void precoBR(double v, uint8_t casas, char* out, size_t n) {
+  char tmp[28];
+  long long esc = 1;
+  for (uint8_t i = 0; i < casas; i++) esc *= 10;
+  long long r = llround(v * (double)esc);
+  bool neg = r < 0;
+  if (neg) r = -r;
+  snprintf(tmp, sizeof tmp, "%lld", r / esc);
   size_t len = strlen(tmp), o = 0;
+  if (neg && o + 1 < n) out[o++] = '-';
   for (size_t i = 0; i < len && o + 1 < n; i++) {
     if (i && (len - i) % 3 == 0 && o + 1 < n) out[o++] = '.';
     out[o++] = tmp[i];
+  }
+  if (casas && o + 1 + casas < n) {
+    out[o++] = ',';
+    long long f = r % esc;
+    for (int i = casas - 1; i >= 0; i--) { out[o + i] = (char)('0' + f % 10); f /= 10; }
+    o += casas;
   }
   out[o] = 0;
 }
@@ -376,17 +396,19 @@ static void pctBR(double v, char* out, size_t n) {
   snprintf(out, n, "%c%lld,%02lld%%", c < 0 ? '-' : '+', a / 100, a % 100);
 }
 
-static void montarCabecalho() {
+static void montarCabecalho(const EstadoPrincipal* e = nullptr) {
   const Face* f = &F_SB15;
-  Tinta t = tintaTexto(f, "BTC/BRL");
+  const char* par = e && e->par ? e->par : "BTC/BRL";
+  char ini[2] = {e && e->par ? e->inicial : 'B', 0};
+  Tinta t = tintaTexto(f, par);
   float x0 = (W - (22 + 6 + (t.dir - t.esq))) / 2.0f;
   fundo.logo = true;
   fundo.logoCx = x0 + 11;
   fundo.logoCy = 14;
   fundo.logoR = 11.5f;
   fundo.logoSuave = false;
-  textoTinta(&F_XB14, "B", x0 + 11, 3, 25, BG, CENTRO);
-  textoTinta(f, "BTC/BRL", x0 + 28, 3, 25, TEXT, ESQUERDA);
+  textoTinta(&F_XB14, ini, x0 + 11, 3, 25, BG, CENTRO);
+  textoTinta(f, par, x0 + 28, 3, 25, TEXT, ESQUERDA);
 }
 
 static Cor mistura(Cor base, Cor cor) {   // tint = PANEL*0.6 + cor*0.18 (int)
@@ -430,10 +452,12 @@ static void montarPainel(const EstadoPrincipal& e) {
 static void montarPreco(const EstadoPrincipal& e) {
   static const float esp[1] = {0.0f};
   if (!e.temDado) return;   // antes da 1ª cotação o painel já diz "AGUARDANDO A BINANCE"
-  char num[20];
-  numeroBR(e.preco, num, sizeof num);
-  Parte partes[2] = {{"R$", false, ALTO}, {num, true, BASE}};
-  composto(PRECO, PRECO_N, partes, 2, esp, 151, 203, 232, e.atrasado ? MUTED : TEXT);
+  char num[24];
+  precoBR(e.preco, e.casas, num, sizeof num);
+  const char* pre = e.prefixo ? e.prefixo : "R$";
+  Parte partes[2] = {{pre, false, ALTO}, {num, true, BASE}};
+  if (pre[0]) composto(PRECO, PRECO_N, partes, 2, esp, 151, 203, 232, e.atrasado ? MUTED : TEXT);
+  else composto(PRECO, PRECO_N, partes + 1, 1, esp, 151, 203, 232, e.atrasado ? MUTED : TEXT);
 }
 
 static void textoRodape(const EstadoPrincipal& e, char* out, size_t n) {
@@ -458,7 +482,7 @@ void principalChaves(const EstadoPrincipal& e, ChavesPrincipal& k) {
   }
   if (!e.temDado) snprintf(k.preco, sizeof k.preco, "-");
   else {
-    char n[20]; numeroBR(e.preco, n, sizeof n);
+    char n[24]; precoBR(e.preco, e.casas, n, sizeof n);
     snprintf(k.preco, sizeof k.preco, "%c%s", e.atrasado ? 'a' : 'o', n);
   }
   textoRodape(e, k.rodape, sizeof k.rodape);
@@ -473,7 +497,7 @@ void principalDesenhar(Saida& s, const EstadoPrincipal& e, uint8_t regioes) {
   fundo.logo = false;
   fundo.painelFundo = mistura(PANEL, GREEN);
   fundo.painelBorda = GREEN;
-  montarCabecalho();
+  montarCabecalho(&e);
   montarPainel(e);
   montarPreco(e);
   montarRodape(e);
@@ -523,9 +547,9 @@ void graficoChave(const EstadoGrafico& e, char* out, size_t n) {
   h = fnv(h, &e.n, sizeof e.n);
   for (uint8_t i = 0; i < e.n; i++) h = fnv(h, &e.velas[i], sizeof(Vela));
   char p[16]; pctBR(variacaoPeriodo(e), p, sizeof p);
-  char num[20]; numeroBR(e.temDado ? e.preco : 0, num, sizeof num);
-  snprintf(out, n, "%08lx %s %s %d %u %s", (unsigned long)h, p, num, (int)e.atrasado,
-           (unsigned)e.minutosAtraso, e.rotulo ? e.rotulo : "");
+  char num[24]; precoBR(e.temDado ? e.preco : 0, e.casas, num, sizeof num);
+  snprintf(out, n, "%08lx %s %s %d %u %s %s", (unsigned long)h, p, num, (int)e.atrasado,
+           (unsigned)e.minutosAtraso, e.rotulo ? e.rotulo : "", e.par ? e.par : "");
 }
 
 void graficoDesenhar(Saida& s, const EstadoGrafico& e) {
@@ -538,27 +562,40 @@ void graficoDesenhar(Saida& s, const EstadoGrafico& e) {
   fundo.logoCy = 14;
   fundo.logoR = 11.5f;
   fundo.logoSuave = false;
-  textoTinta(&F_XB14, "B", 4 + 11, 3, 25, BG, CENTRO);
+  char ini[2] = {e.par ? e.inicial : 'B', 0};
+  textoTinta(&F_XB14, ini, 4 + 11, 3, 25, BG, CENTRO);
 
   double atual = e.temDado ? e.preco : (e.n ? e.velas[e.n - 1].c : 0);
-  if (atual > 0) {
-    char num[20], txt[24];
-    numeroBR(atual, num, sizeof num);
-    snprintf(txt, sizeof txt, "R$ %s", num);
-    textoTinta(&F_HB20, txt, 32, 3, 25, e.atrasado ? MUTED : TEXT, ESQUERDA);
-  }
+  float xDir = 236;                        // 0.7.6: começo do texto da direita (o preço não pode passar dele)
   if (e.atrasado) {
     char rot[32];
     snprintf(rot, sizeof rot, "ATRASO %u MIN", (unsigned)e.minutosAtraso);
     Tinta t = tintaTexto(&F_SB11, rot);
-    textoTinta(&F_SB11, rot, 236 - (t.dir - t.esq), 3, 25, AMBER, ESQUERDA);
+    xDir = 236 - (t.dir - t.esq);
+    textoTinta(&F_SB11, rot, xDir, 3, 25, AMBER, ESQUERDA);
   } else if (e.n) {
     double v = arredondar(variacaoPeriodo(e));
     char p[16]; pctBR(v, p, sizeof p);
     Tinta t = tintaTexto(&F_HX17, p);
-    textoTinta(&F_HX17, p, 236 - (t.dir - t.esq), 3, 25, v >= 0 ? GREEN : RED, ESQUERDA);
+    xDir = 236 - (t.dir - t.esq);
+    textoTinta(&F_HX17, p, xDir, 3, 25, v >= 0 ? GREEN : RED, ESQUERDA);
   }
-  if (e.rotulo) textoTinta(&F_RT16, e.rotulo, W / 2.0f, 29, 41, MUTED, CENTRO);   // 0.6.6: 16 px (era 11)
+  if (atual > 0) {
+    char num[24], txt[32];
+    precoBR(atual, e.casas, num, sizeof num);
+    const char* pre = e.prefixo ? e.prefixo : "R$";
+    snprintf(txt, sizeof txt, "%s%s%s", pre, pre[0] ? " " : "", num);
+    Tinta t = tintaTexto(&F_HB20, txt);
+    if (32 + (t.dir - t.esq) + 6 > xDir) snprintf(txt, sizeof txt, "%s", num);   // 0.7.6: sem o prefixo, se encostar
+    textoTinta(&F_HB20, txt, 32, 3, 25, e.atrasado ? MUTED : TEXT, ESQUERDA);
+  }
+  if (e.rotulo) {                          // 0.6.6: 16 px (era 11)
+    // 0.7.6: o par antes do período ("XRP/BRL · 1 DIA · 1 H"); se não couber em 16 px, vai em 11 px
+    char r[48];
+    if (e.par) snprintf(r, sizeof r, "%s · %s", e.par, e.rotulo); else snprintf(r, sizeof r, "%s", e.rotulo);
+    const Face* f = larguraTexto(&F_RT16, r) <= 232 ? &F_RT16 : &F_SB11;
+    textoTinta(f, r, W / 2.0f, 29, 41, MUTED, CENTRO);
+  }
 
   if (!e.n) {
     textoTinta(&F_SB11, "AGUARDANDO O HISTÓRICO", W / 2.0f, 130, 140, AMBER, CENTRO);
@@ -572,7 +609,9 @@ void graficoDesenhar(Saida& s, const EstadoGrafico& e) {
   }
   if (e.temDado && atual > hi) hi = (float)atual;
   if (e.temDado && atual < lo) lo = (float)atual;
-  if (hi - lo < 1) { hi += 1; lo -= 1; }
+  float minimo = 1;                        // 0.7.6: 1 unidade da última casa do preço (BTC/BRL: R$ 1, como antes)
+  for (uint8_t i = 0; i < e.casas; i++) minimo /= 10;
+  if (hi - lo < minimo) { hi += minimo; lo -= minimo; }
   const float escala = (GY1 - GY0) / (hi - lo);
   auto yDe = [&](float v) { return GY0 + (int)((hi - v) * escala + 0.5f); };
 

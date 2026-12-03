@@ -34,12 +34,15 @@ details summary{cursor:pointer;color:#aaa;margin-top:8px}
 
 <section><h2>Telas e rodízio</h2>
 <div class="bloco"><div class="linha"><b class="rot">Principal</b><label><input type="checkbox" id="lp" onchange="rodizio()"> mostrar</label> por <input type="number" min="1" max="3600" id="dp" oninput="adiar(rodizio)"> s</div>
-<div class="linha"><span class="rot">Variação</span><span class="seg" id="vds"><button data-v="0">24 h</button><button data-v="1">No dia (desde 00:00)</button></span></div></div>
+<div class="linha"><span class="rot">Variação</span><span class="seg" id="vds"><button data-v="0">24 h</button><button data-v="1">No dia (desde 00:00)</button></span></div>
+<div class="linha"><span class="rot">Par</span><select id="par_p" onchange="par('p',this)"></select></div></div>
 <div class="bloco"><div class="linha"><b class="rot">Gráficos</b><label><input type="checkbox" id="lg" onchange="rodizio()"> mostrar</label> por <input type="number" min="1" max="3600" id="dg" oninput="adiar(rodizio)"> s cada</div>
 <div class="linha"><span class="rot">Períodos <span id="pc" class="dica"></span></span><span id="pers" class="linha" style="margin:0"></span></div>
+<div class="linha"><span class="rot">Pares</span><span id="parg" class="linha" style="margin:0"></span></div>
 <div class="linha"><span class="rot">Ordem</span><span class="seg" id="its"><button data-v="0">Principal, depois os gráficos</button><button data-v="1">Principal entre cada gráfico</button></span></div>
 <div class="linha"><span class="rot">Sequência</span><span id="seq" class="linha" style="margin:0;gap:4px"></span></div>
-<div class="dica" id="pd">Até 3 períodos; a tela mostra do menor para o maior.</div></div></section>
+<div class="dica" id="pd">Até 3 períodos; a tela mostra do menor para o maior.</div>
+<div class="dica">Até 3 pares diferentes entre a Principal e os gráficos; "Outro…" aceita qualquer par à vista da Binance.</div></div></section>
 
 <section><h2>Tela</h2>
 <div class="linha">Brilho <input type="range" min="1" max="100" id="br" oninput="$('brv').value=this.value" onchange="brilho(this.value)">
@@ -67,9 +70,13 @@ details summary{cursor:pointer;color:#aaa;margin-top:8px}
 <div class="linha"><span class="rot">Cotação (WebSocket)</span><select id="sw" onchange="cmd('/api/servidores?ws='+this.value)"></select> <button id="swv" style="display:none" onclick="cmd('/api/servidores?ws='+$('sw').value)">Voltar ao escolhido agora</button></div>
 <div class="linha"><span class="rot">Histórico (velas)</span><select id="sh" onchange="cmd('/api/servidores?hist='+this.value)"></select> <button id="shv" style="display:none" onclick="cmd('/api/servidores?hist='+$('sh').value)">Voltar ao escolhido agora</button></div>
 <div class="dica">Se o escolhido falhar, entram os outros; ele é tentado de novo a cada 30 min.</div>
-<div class="linha"><span class="rot">DNS principal</span><input id="dns" maxlength="15" style="width:130px" placeholder="9.9.9.9">
-<button onclick="dns()">Testar e usar</button><button onclick="$('dns').value='';dns()">Padrão (9.9.9.9)</button></div>
-<div class="dica">Só vale se responder ao teste; se falhar, entra o do roteador. Ex.: 1.1.1.1.</div></section>
+<div class="linha"><span class="rot">DNS principal</span><select id="dnss" onchange="dnsSel()">
+<option value="">Quad9 · 9.9.9.9 (padrão)</option><option value="1.1.1.1">Cloudflare · 1.1.1.1</option>
+<option value="8.8.8.8">Google · 8.8.8.8</option><option value="208.67.222.222">OpenDNS · 208.67.222.222</option>
+<option value="94.140.14.14">AdGuard · 94.140.14.14</option><option value="45.90.28.39">NextDNS · 45.90.28.39</option>
+<option value="dhcp">DHCP da rede</option><option value="outro">Outro…</option></select>
+<span id="dnso" style="display:none"><input id="dns" maxlength="15" style="width:130px" placeholder="IP"> <button onclick="dns($('dns').value.trim())">Testar e usar</button></span></div>
+<div class="dica">Só vale se responder ao teste; se falhar, entra o do DHCP da rede.</div></section>
 
 <section><h2>Processador</h2>
 <div class="linha">CPU <select id="cpu" onchange="cmd('/api/cpu?mhz='+this.value)"><option value="80">80 MHz</option><option value="160">160 MHz</option></select> <span id="cpum" class="dica"></span></div>
@@ -106,12 +113,12 @@ details summary{cursor:pointer;color:#aaa;margin-top:8px}
 <div class="dica" id="jm"></div></div></div>
 <script>
 // [chave, rótulo] — '#' abre um grupo
-const S=[['#','Cotação'],['cotacao','Preço e variação 24 h'],['var_dia','Variação no dia'],['idade_s','Última confirmação da Binance'],['ws','WebSocket'],['ultimo_erro','Último erro'],
+const S=[['#','Cotação'],['par','Par da Principal'],['cotacao','Preço e variação 24 h'],['var_dia','Variação no dia'],['idade_s','Última confirmação da Binance'],['ws','WebSocket'],['par_d0','Pares em uso'],['par_d1',''],['par_d2',''],['ultimo_erro','Último erro'],
 ['#','Gráfico'],['velas','Velas'],['historico','Histórico'],['historico_lote','Último histórico'],['tela','Na tela agora'],
 ['#','Rede'],['wifi','Wi-Fi'],['ssid','Rede'],['ip','IP'],['rssi','Sinal'],['hora','Hora'],
 ['#','Sistema'],['versao','Versão'],['uptime','Ativo há']];
 const D=[['#','Memória'],['heap_livre','Heap livre (mín inclui os handshakes)'],['heap_bloco','Maior bloco livre'],['heap_frag','Fragmentação'],['heap_oom','Pedidos de memória recusados'],['web_recusa','Pedidos da página recusados'],['pilha_livre','Pilha livre (mínima)'],
-['#','Binance'],['ws_conexoes','Conexões do WebSocket'],['ws_msgs','Mensagens recebidas'],['ws_sondas','Sondas (após 15 s sem cotação)'],['ws_desc','Quadros descartados'],['silencio_max','Maior silêncio'],['historico_det','Histórico'],['historico_tempo','Tempo de carga do histórico'],['abertura_dia','Abertura do dia'],
+['#','Binance'],['ws_conexoes','Conexões do WebSocket'],['ws_msgs','Mensagens recebidas'],['ws_sondas','Sondas (após 20 s sem cotação)'],['ws_desc','Quadros descartados'],['silencio_max','Maior silêncio'],['historico_det','Histórico'],['historico_tempo','Tempo de carga do histórico'],['abertura_dia','Abertura do dia'],
 ['#','Conexão segura (TLS)'],['tls_conexoes','Conexões desde a partida'],['tls_rx','Buffer de recepção'],['tls_registro','Maior registro recebido'],['handshake_ws','Handshake do WebSocket'],['handshake_hist','Handshake do histórico'],['heap_tls','Heap antes → com a conexão'],
 ['#','DNS'],['dns_servidores','Servidores'],['dns_consultas','Respostas por origem'],['dns_tempo','Tempo de resolução'],
 ['#','Desempenho'],['cpu_medida','CPU (medida)'],['loop','Volta do loop (recente)'],['loop_max','Volta mais longa'],['desenho','Desenho da tela'],
@@ -166,9 +173,10 @@ $('cpum').textContent='medida: '+j.cpu_medida+' MHz';
 $('brl').textContent=j.cpu_mhz>80?'A 160 MHz o brilho vai até 50% (agora: '+j.brilho_ef+'%).':'';
 // Os controles só são preenchidos ao abrir a página e depois de uma mudança: a atualização
 // do status a cada 3 s não mexe no que está sendo digitado.
-if(preencher){preencher=false;const v={br:j.brilho,brv:j.brilho,dp:j.dur_principal,dg:j.dur_grafico,pm:j.prot_min,cpu:j.cpu_mhz,sw:j.ws_pref,sh:j.hist_pref,dns:j.dns_ip,atc:j.atu_teste?'teste':'estavel'};
+if(preencher){preencher=false;const v={br:j.brilho,brv:j.brilho,dp:j.dur_principal,dg:j.dur_grafico,pm:j.prot_min,cpu:j.cpu_mhz,sw:j.ws_pref,sh:j.hist_pref,atc:j.atu_teste?'teste':'estavel'};
 for(const k in v)$(k).value=v[k];$('lp').checked=!!j.liga_principal;vdSel=j.var_dia_liga?1:0;itSel=j.intercalar?1:0;sel=new Set(String(j.periodos).split(', '));$('lg').checked=!!j.liga_grafico;pintar();$('pl').checked=!!j.prot_liga;
-$('atl').checked=!!j.atu_liga;$('ata').checked=!!j.atu_auto}
+$('atl').checked=!!j.atu_liga;$('ata').checked=!!j.atu_auto;dnsMostrar(j.dns_ip)}
+if(j.pares!==undefined){const t=String(j.pares).split(','),ix=String(j.pares_idx);if(t.join()!==parTab.join()||ix!==parIdx){parTab=t;parIdx=ix;pintarPares()}}
 atualizacao(j);
 if(j.ws_uso!==undefined){marcar('sw',SW,j.ws_pref,j.ws_uso,j.ws_volta_min);marcar('sh',SH,j.hist_pref,j.hist_uso,j.hist_volta_min)}}catch(e){}}
 function aviso(t,ok){$('msg').textContent=t?' '+t:'';$('msg').className=ok?'ok':'ruim';clearTimeout(aviso.t);if(ok&&t)aviso.t=setTimeout(()=>$('msg').textContent='',4000)}
@@ -179,6 +187,26 @@ const t=await r.text();aviso(t,r.ok);preencher=true;st();return r.ok}
 function faixa(id,a,b,nome){const v=+$(id).value;if(!(v>=a&&v<=b)){aviso(nome+': de '+a+' a '+b,false);preencher=true;st();return false}return true}
 function brilho(v){clearTimeout(adiar.brilhoNum);cmd('/api/brilho?val='+v)}
 function brilhoNum(){if(faixa('brv',1,100,'Brilho')){$('br').value=$('brv').value;brilho($('brv').value)}}
+// 0.7.6: pares. FWP = ordem dos períodos no firmware (pares_idx: Principal e depois estes)
+const FWP=['4h','6h','1d','3d','1h','12h','2h','7d'],PARES=['BTCBRL','BTCUSDT','ETHBRL','XRPBRL'];
+let parTab=['BTCBRL','',''],parIdx='000000000';
+function rotPar(s){const m=s.match(/^(.+?)(FDUSD|USDT|USDC|BRL|EUR|USD|BTC|ETH|BNB|TRY)$/);return m?m[1]+'/'+m[2]:s}
+function parDe(t){const i=t==='p'?0:1+FWP.indexOf(t);return parTab[+parIdx[i]]||'BTCBRL'}
+function opcoesPar(atual){const l=PARES.includes(atual)?PARES:[...PARES,atual];
+return l.map(s=>'<option value="'+s+'"'+(s===atual?' selected':'')+'>'+rotPar(s)+'</option>').join('')+'<option value="outro">Outro…</option>'}
+function pintarPares(){$('par_p').innerHTML=opcoesPar(parDe('p'));
+$('parg').innerHTML=PER.filter(([v])=>sel.has(v)).map(([v,t])=>'<label>'+t+' <select id="par_'+v+'" onchange="par(\''+v+'\',this)">'+opcoesPar(parDe(v))+'</select></label>').join('')}
+// Confere na Binance pelo navegador (a Binance aceita pedidos de outras páginas); sem acesso, pergunta
+async function parExiste(s){try{const r=await fetch('https://data-api.binance.vision/api/v3/exchangeInfo?symbol='+s);
+if(r.status===400)return 'não existe na Binance';if(!r.ok)throw 0;const j=await r.json();
+const x=(j.symbols||[])[0];return !x?'não existe na Binance':x.status!=='TRADING'?'sem negociação na Binance agora ('+x.status+')':''}
+catch(e){return confirm('Não deu para conferir '+s+' na Binance a partir deste navegador. Usar assim mesmo?')?'':'cancelado'}}
+async function par(t,el){let s=el.value;
+if(s==='outro'){s=(prompt('Par da Binance, sem barra (ex.: SOLBRL, ETHUSDT):')||'').trim().toUpperCase().replace('/','');
+if(!s){pintarPares();return}if(!/^[A-Z0-9]{5,15}$/.test(s)){aviso('par inválido: '+s,false);pintarPares();return}}
+if(!PARES.includes(s)){aviso('conferindo '+s+' na Binance…',true);const e=await parExiste(s);if(e){aviso(s+': '+e,false);pintarPares();return}}
+cmd('/api/par?tela='+t+'&s='+s)}
+
 // 0.6.6: períodos em botões (até 3), ordem e variação em botões lado a lado e a prévia da sequência
 let sel=new Set(),vdSel=0,itSel=0;
 function dica(t){$('pd').textContent=t||'Até 3 períodos; a tela mostra do menor para o maior.';$('pd').className=t?'dica ruim':'dica';clearTimeout(dica.t);if(t)dica.t=setTimeout(()=>dica(''),4000)}
@@ -187,6 +215,7 @@ PER.forEach(([v])=>{$('p_'+v).className='pill'+(sel.has(v)?' on':c>=3?' off':'')
 for(const[id,x]of[['vds',vdSel],['its',itSel]])for(const b of $(id).children)b.className=+b.dataset.v===x?'on':'';
 const lp=$('lp').checked,lg=$('lg').checked,g=PER.filter(([v])=>sel.has(v)).map(p=>p[1]);let q=[];
 if(!lg)q=['P'];else if(!lp)q=g;else if(itSel)g.forEach(x=>q.push('P',x));else q=['P',...g];
+pintarPares();
 $('seq').innerHTML=q.map(x=>'<span class="chip'+(x==='P'?' p':'')+'">'+(x==='P'?'Principal':x)+'</span>').join(' → ')+' ↻'}
 function periodo(v){if(sel.has(v)){if(sel.size===1)return dica('Deixe pelo menos 1 período.');sel.delete(v)}
 else{if(sel.size>=3)return dica('Já há 3 marcados: desmarque um antes.');sel.add(v)}
@@ -223,7 +252,11 @@ async function verificar(){$('ats').textContent='verificando…';$('atv').disabl
 function verifLiga(c){if(!c.checked&&!confirm('Desligar a verificação de atualizações?\n\nO relógio deixa de avisar versões novas: correções de falhas (inclusive de segurança) e funções novas não chegam até você verificar à mão. Recomendado: deixar ligada.')){c.checked=true;return}
 cmd('/api/atualizacao?liga='+(c.checked?1:0))}
 function salvar(){post('/api/salvar')}
-async function dns(){aviso('testando o DNS…',true);const r=await buscar('/api/dns?ip='+encodeURIComponent($('dns').value.trim()),null,null,1);if(!r)return aviso('sem resposta do relógio',false);aviso(await r.text(),r.ok);preencher=true;st()}
+// 0.7.6: lista de DNS; "Outro…" abre o campo de IP (um IP salvo fora da lista aparece nele)
+function dnsMostrar(ip){const v=ip==='9.9.9.9'?'':ip;const na=[...$('dnss').options].some(o=>o.value===v&&v!=='outro');
+$('dnss').value=na?v:'outro';$('dnso').style.display=na?'none':'';if(!na)$('dns').value=ip||''}
+function dnsSel(){const v=$('dnss').value;$('dnso').style.display=v==='outro'?'':'none';if(v!=='outro')dns(v)}
+async function dns(ip){aviso('testando o DNS…',true);const r=await buscar('/api/dns?ip='+encodeURIComponent(ip),null,null,1);if(!r)return aviso('sem resposta do relógio',false);aviso(await r.text(),r.ok);preencher=true;st()}
 // Senha nova: a atualização automática para ANTES do pedido (com a senha trocada, a próxima consulta
 // receberia 401 e o navegador abriria o pedido de login por cima da janela). A senha fica numa janela
 // da página até o "Continuar", que entra com ela (o navegador costuma guardar a senha usada assim;

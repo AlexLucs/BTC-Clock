@@ -139,7 +139,7 @@ int main() {
       bool comHora = caso != 3;
       Vela d[24]; LeitorVelas L; memset(&L, 0, sizeof L); L.destino = d; L.max = 18; L.seg = 1200;
       sv = {agoraServ, 0, 0};
-      bool ok = historicoPaginado("5m", 300, 18 * 4 + 3, (uint32_t)(agoraServ + desvio), comHora, L, pedir);
+      bool ok = historicoPaginado("BTCBRL", "5m", 300, 18 * 4 + 3, (uint32_t)(agoraServ + desvio), comHora, L, pedir);
       char m[96];
       snprintf(m, sizeof m, "paginado caso %d: %d pedidos, maior resposta %zu B", caso, sv.pedidos, sv.maior);
       printf("  %s\n", m);
@@ -175,7 +175,7 @@ int main() {
     for (auto& pr : ps) {
       sv2 = {1795456800 + 437, pr.seg, 0};
       Vela d[24]; LeitorVelas L; memset(&L, 0, sizeof L); L.destino = d; L.max = pr.n; L.seg = pr.seg;
-      bool ok = historicoPaginado(pr.iv, pr.seg, pr.n, sv2.agora, true, L, pedir2);
+      bool ok = historicoPaginado("BTCBRL", pr.iv, pr.seg, pr.n, sv2.agora, true, L, pedir2);
       uint32_t ultima = sv2.agora - sv2.agora % pr.seg;
       bool certo = ok && L.n == pr.n && d[pr.n - 1].t == ultima && d[0].t == ultima - (uint32_t)(pr.n - 1) * pr.seg;
       char m[96]; snprintf(m, sizeof m, "%s: %u velas em %d pedidos", pr.iv, L.n, sv2.pedidos);

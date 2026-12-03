@@ -21,6 +21,11 @@ struct EstadoPrincipal {
   uint16_t minutosAtraso;
   bool   temHora;          // NTP sincronizado
   struct tm quando;        // hora local do rodapé
+  // 0.7.6: par (nullptr = "BTC/BRL", "R$", "B"); casas decimais do preço (pares.h, casasPreco)
+  const char* par;         // "ETH/BRL"
+  const char* prefixo;     // "R$", "US$", "€" ou "" (sem prefixo)
+  char   inicial;          // letra do logo
+  uint8_t casas;
 };
 
 // Regiões (desenhadas só quando mudam)
@@ -52,7 +57,15 @@ struct EstadoGrafico {
   bool     atrasado;
   uint16_t minutosAtraso;
   int32_t  fusoS;        // -3 h
+  // 0.7.6: par (nullptr = BTC/BRL, sem nome no rótulo); casas decimais do preço
+  const char* par;
+  const char* prefixo;
+  char     inicial;
+  uint8_t  casas;
 };
+
+// 0.7.6: preço com separador de milhar e casas decimais ("3.123,4"); usado também pelo status
+void precoBR(double v, uint8_t casas, char* out, size_t n);
 
 void graficoChave(const EstadoGrafico& e, char* out, size_t n);   // muda quando o desenho mudaria
 void graficoDesenhar(Saida& s, const EstadoGrafico& e);

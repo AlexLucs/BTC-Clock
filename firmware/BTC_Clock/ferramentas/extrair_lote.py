@@ -10,6 +10,8 @@ def funcao(assinatura):
     return s[i:s.index("\n}\n", i) + 3]
 
 partes = [s[s.index("struct Periodo {"):s.index("#define N_PERIODOS")], "#define N_PERIODOS (sizeof PERIODOS / sizeof PERIODOS[0])\n",
+          s[s.index("// 0.7.6: pares da Binance. Tabela"):s.index("static void marcarHistorico()")],   # 0.7.6
+          funcao("static void chavesVelas("),
           funcao("static void definirAbertura("), funcao("static bool buscarGrafico("), funcao("static bool aberturaPelasVelas("),
           funcao("static bool buscarAbertura("), funcao("static void copiarDasFontes("),
           s[s.index("static bool precisaBusca()"):s.index("\n", s.index("static bool precisaBusca()")) + 1]]

@@ -44,6 +44,12 @@ struct ConfigDados {
   uint8_t  histServidor;            // 0.5.3: histórico preferido (índice; 0 = padrão)
   uint8_t  graficos;                // 0.6.5: períodos marcados (bit = posição em PERIODOS; 0 = só "periodo")
   uint8_t  opcoes;                  // 0.6.5: CFG_OP_* (era reserva, zerada)
+  // 0.7.6: pares da Binance (até 3 diferentes). Tabela de símbolos ("" = livre; tudo vazio = BTCBRL) e a
+  // posição de cada tela: parPrincipal e 2 bits por período em parPeriodos (bit 2·i = PERIODOS[i]).
+  // Zerados nas configurações antigas: tudo BTCBRL. O tamanho do registro (256 B) e a versão não mudam.
+  char     pares[3][16];
+  uint8_t  parPrincipal;
+  uint16_t parPeriodos;
 };                                  // (os campos novos ocupam bytes que eram reserva, zerados: configs antigas valem)
 
 #define CFG_OP_VAR_DIA     1      // 0.6.5: Principal com a variação no dia (desde 00:00 local)
