@@ -3,7 +3,7 @@
 // vela copiam; falha no meio mantém o que chegou e tenta a reserva; buffer que sobe tenta de novo já;
 // desistência com espera; Gráfico desligado só com a abertura; configuração que muda no meio;
 // 0.6.8: período tirado antes de ser buscado e período que só copia (o lote não pode ficar preso).
-// Uso: py extrair_lote.py ; g++ -std=c++17 -I.. teste_lote.cpp -o teste_lote ; ./teste_lote
+// Uso: py extrair_lote.py ; g++ -std=c++17 -I.. teste_lote.cpp ../tela.cpp -o teste_lote ; ./teste_lote
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -30,6 +30,8 @@ static char ultimoErro[112] = "";
 static void milhar(long long v, char* out, size_t n) { snprintf(out, n, "%lld", v); }
 static void carimbo(char* out, size_t n) { snprintf(out, n, "agora"); }
 #include "../graficos.h"
+#include "../pares.h"                 // 0.7.6
+#include "../tela.h"
 #define MAX_VELAS MAX_VELAS_GRAF
 
 // --- conexão e servidores simulados ---
@@ -59,7 +61,7 @@ static bool subirUmaVez = false;
 static bool pedirVelasHttp(const char* caminho, LeitorVelas& L);
 static uint8_t lotePedidosAgora = 0;
 typedef bool (*PedirVelas)(const char*, LeitorVelas&);
-static bool historicoPaginado(const char* iv, uint32_t baseS, uint16_t total, uint32_t agora, bool, LeitorVelas& L, PedirVelas pedir) {
+static bool historicoPaginado(const char* sim, const char* iv, uint32_t baseS, uint16_t total, uint32_t agora, bool, LeitorVelas& L, PedirVelas pedir) {
   uint16_t lotes = (total + 15) / 16;
   for (uint16_t k = 0; k < lotes; k++) {
     if (!pedir(iv, L)) return false;

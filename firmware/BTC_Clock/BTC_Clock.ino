@@ -18,6 +18,10 @@
 // 0.7.5: atualização automática (opção): versão nova detectada é instalada entre 02:00 e 05:00, no máximo
 // uma tentativa automática por dia. Resposta da página que passa de 2 s (navegador que não lê) é cortada:
 // até a 0.7.4 cada parte esperava até 5 s, e um GET /api/log parou o loop 21 s (01/12 19:21).
+// 0.7.6: sonda após 20 s sem confirmação e queda após 30 s de silêncio; DNS escolhido numa lista (Quad9,
+// Cloudflare, Google, OpenDNS, AdGuard, NextDNS, DHCP da rede ou outro); a reserva é o DNS do DHCP da rede,
+// zerado ao cair ou trocar de rede; motivo da partida após instalar pelo GitHub; até 3 pares da Binance
+// (um por tela); fontes em nibbles (-10 KB) e página minificada.
 // 0.7.1: senha da tela de acesso em fonte grande (PS28, embaixo de "Senha:"); senha na tela por 1 min.
 // 0.7.0: tela de acesso "Acesse <IP> / Usuário: admin / Senha: ..." por 3 min; o mesmo firmware não é
 // gravado de novo (página: versão escrita no arquivo; firmware: arquivo idêntico ao atual).
@@ -116,6 +120,7 @@
 #include "estat.h"
 #include "dns_simples.h"
 #include "graficos.h"
+#include "pares.h"                     // 0.7.6
 #include <WiFiUdp.h>
 #include <lwip/dns.h>
 #include "atualizacao.h"                 // 0.7.2
@@ -131,7 +136,7 @@ size_t umm_get_oom_count(void);            // pedidos de memória recusados
 // Configuração fixa (a página de configuração entra na fase 4)
 // ---------------------------------------------------------------------------
 #define FW_NOME   "BTC Clock"
-#define FW_VERSAO "0.7.5"
+#define FW_VERSAO "0.7.6"
 
 static const char ADMIN_USER[] = "admin";
 
@@ -222,9 +227,9 @@ static const ServidorWs SERVIDORES_WS[] = {{"data-stream.binance.vision", 443}, 
 // Binance, a cada ~20 s, não contam) e a conexão cai se ela não for respondida em 10 s. Até a 0.7.2: sonda
 // após 5 s sem nenhum quadro e queda após 10 s sem nenhum quadro; como os pings zeravam essa contagem, uma
 // conexão que só mandava pings ficou 4 min sem cotação (0.7.1, 01/12), e as sondas eram ~85% do enviado.
-#define WS_SONDA_MS        15000    // sem confirmação → LIST_SUBSCRIPTIONS
+#define WS_SONDA_MS        20000    // sem confirmação → LIST_SUBSCRIPTIONS (0.7.6: era 15 s)
 #define WS_SONDA_PRAZO_MS  10000    // sonda sem resposta → queda
-#define WS_SILENCIO_MS     25000    // nenhum quadro (nem ping) → queda
+#define WS_SILENCIO_MS     30000    // nenhum quadro (nem ping) → queda (0.7.6: era 25 s)
 #define WS_ESPERA_MAX_MS   60000    // reconexão: 1 s → 60 s, ×(0,5–1)
 
 #define PINO_LUZ        5            // luz de fundo, PWM ativo em nível baixo
@@ -503,6 +508,18 @@ static uint8_t  aberturaOrigem = AB_NENHUMA;
 static bool     aberturaEsperaStream = false, precisaAbertura = false;
 static uint32_t aberturaEsperaMs = 0, aberturaPedidos = 0, aberturaFalhas = 0, aberturaQuandoT = 0;
 static uint32_t ultimoTickerT = 0;         // hora (campo E) do último miniTicker, s
+// 0.7.6: pares da Binance. Tabela de até MAX_PARES símbolos; cada tela aponta para uma posição dela:
+// parTela[0] = Principal, parTela[1 + i] = gráfico do período PERIODOS[i]. Os globais temDado, preco e
+// variacao (e a abertura do dia) são sempre os do par da Principal.
+static char     parSim[MAX_PARES][TAM_SIMBOLO] = {SIMBOLO_PADRAO};
+static uint8_t  parTela[1 + N_PERIODOS] = {0};
+struct ParCot { double preco, var24; bool temDado; uint32_t cotacoes; InfoPar info; };
+static ParCot   parCot[MAX_PARES];
+static uint32_t parSemPar = 0;             // mensagens de um par fora da tabela (descartadas)
+static inline uint8_t slotPrincipal() { return parTela[0]; }
+static inline uint8_t slotGraf(uint8_t g) { return parTela[1 + graf[g].per]; }
+static void atualizarInfoPares() { for (uint8_t i = 0; i < MAX_PARES; i++) infoPar(parSim[i], parCot[i].info); }
+
 static void marcarHistorico() {            // todos os gráficos sem histórico (queda, Gráfico religado)
   for (uint8_t g = 0; g < nGraf; g++) graf[g].precisa = true;
   precisaHistorico = true;
@@ -514,6 +531,14 @@ static TelaAtiva telaAtiva = T_PRINCIPAL;
 static uint8_t  passoRodizio = 0xFF;       // 0.6.5: posição na sequência (seqRodizio); 0xFF = recomeçar
 static uint16_t durPrincipalS = DUR_PRINCIPAL_S, durGraficoS = DUR_GRAFICO_S;
 static bool     ligaPrincipal = true, ligaGrafico = true;   // desligar não apaga a duração
+static void esquecerDnsRede();             // 0.7.6 (seção do DNS)
+// Posições usadas pelas telas que contam: a Principal (sempre: o status e a variação do dia são dela) e os
+// gráficos marcados (com o Gráfico ligado)
+static uint8_t paresEmUso() {
+  uint8_t m = (uint8_t)(1u << slotPrincipal());
+  if (ligaGrafico) for (uint8_t g = 0; g < nGraf; g++) m |= (uint8_t)(1u << slotGraf(g));
+  return m;
+}
 static uint32_t proximoHistMs = 0;   // histórico que falhou: quando tentar de novo
 static uint8_t  histFalhasSeguidas = 0;
 
@@ -578,19 +603,23 @@ static void registrarP(PGM_P fmt, ...) {
 // RTC: [mágico, partidas, reinícios pela vigia, motivo do último reinício pedido,
 //       0.7.2: travamentos seguidos, hora da última verificação de atualização, reserva, mágico 0.7.2]
 // (até a 0.7.1 só as 4 primeiras: as outras só valem com o 2º mágico, senão seriam lixo)
-enum MotivoReinicio : uint32_t { MR_NENHUM, MR_WEB, MR_VIGIA, MR_OTA, MR_ATU };   // 0.7.4: MR_ATU = modo atualização
+enum MotivoReinicio : uint32_t { MR_NENHUM, MR_WEB, MR_VIGIA, MR_OTA, MR_ATU,     // 0.7.4: MR_ATU = modo atualização
+                                 MR_GIT_BOTAO, MR_GIT_AUTO };                     // 0.7.6: instalada pelo GitHub
 static uint32_t reiniciosVigia = 0, motivoUltimo = MR_NENHUM;
 #define RTC_N 27
 #define RTC_MAGICO2 0x32373230UL           // "0272"
 // 0.7.4: [6] pedido de instalação (RTC_ATU_PEDIDO), [8] mágico 0274, [9..24] resultado da última instalação
 #define RTC_MAGICO3 0x34373230UL           // "0274"
 #define RTC_ATU_PEDIDO 0x50555441UL        // "ATUP"
+#define RTC_ATU_AUTO   0x41555441UL        // "ATUA" (0.7.6): o mesmo pedido, feito pela atualização automática
 // 0.7.5: [25] dia (local, desde 1970) da última tentativa automática, [26] mágico 0275
 #define RTC_MAGICO4 0x35373230UL           // "0275"
 #define ATU_AUTO_H0 2                      // janela da instalação automática: 02:00 a 05:00
 #define ATU_AUTO_H1 5
 static uint32_t atuAutoDia = 0;
 static bool modoAtualizacao = false;
+static bool atuPedidoAuto = false;        // 0.7.6: o modo atualização veio da automática (motivo da partida)
+static bool atuInstalarAuto = false;       // 0.7.6: o pedido em curso é da automática
 static char atuInstMsg[64] = "";           // resultado da última instalação (sobrevive ao reinício, não à falta de energia)
 
 static void contarBoot() {
@@ -616,7 +645,8 @@ static void contarBoot() {
   modoSeguro = r[4] >= TRAVAS_MODO_SEGURO;
   // 0.7.4: modo atualização só no reinício pedido para isso; o pedido vale uma vez (um travamento no modo
   // atualização leva à partida normal, no firmware atual)
-  modoAtualizacao = !modoSeguro && r[6] == RTC_ATU_PEDIDO && mot == REASON_SOFT_RESTART && r[3] == MR_ATU;
+  modoAtualizacao = !modoSeguro && (r[6] == RTC_ATU_PEDIDO || r[6] == RTC_ATU_AUTO) && mot == REASON_SOFT_RESTART && r[3] == MR_ATU;
+  atuPedidoAuto = r[6] == RTC_ATU_AUTO;
   r[6] = 0;
   atuUltimaT = r[5];
   r[3] = MR_NENHUM;                        // vale só para esta partida
@@ -739,6 +769,8 @@ static void telaConectando(const char* ssid) {
 static ChavesPrincipal chavesTela;
 
 static void estadoAtual(EstadoPrincipal& e) {
+  const InfoPar& ip = parCot[slotPrincipal()].info;   // 0.7.6
+  e.par = ip.rotulo; e.prefixo = ip.prefixo; e.inicial = ip.inicial; e.casas = casasPreco(preco);
   e.temDado = temDado;
   e.preco = preco;
   e.variacao = variacao;
@@ -790,8 +822,12 @@ static void estadoGrafico(EstadoGrafico& g) {
   g.nMax = pr.n;
   g.intervaloS = pr.seg;
   g.rotulo = pr.rotulo;
-  g.temDado = temDado;
-  g.preco = preco;
+  const ParCot& pc = parCot[slotGraf(grafAtivo < nGraf ? grafAtivo : 0)];   // 0.7.6: o par do gráfico
+  g.temDado = pc.temDado;
+  g.preco = pc.preco;
+  g.par = strcmp(pc.info.rotulo, "BTC/BRL") ? pc.info.rotulo : nullptr;   // BTC/BRL: sem nome no rótulo (como antes)
+  g.prefixo = pc.info.prefixo; g.inicial = pc.info.inicial;
+  g.casas = casasPreco(pc.temDado ? pc.preco : (gr.n ? gr.v[gr.n - 1].c : 0));
   uint32_t idade = temDado ? (millis() - ultimoOkMs) / 1000 : 0;
   g.atrasado = temDado && idade > LIMITE_ATRASO_S;
   g.minutosAtraso = (uint16_t)(idade / 60);
@@ -1081,6 +1117,7 @@ static void iniciarWifi() {
   hCaiu = WiFi.onStationModeDisconnected([](const WiFiEventStationModeDisconnected& e) {
     static uint32_t ultimoLog = 0;
     quedasWifi++;
+    esquecerDnsRede();                     // 0.7.6: o DHCP da próxima rede (ou da mesma) informa de novo
     if (millis() - ultimoLog > 30000) {   // tentativas repetidas não enchem o log
       ultimoLog = millis();
       registrar("Wi-Fi desconectado (motivo %u)", e.reason);
@@ -1232,31 +1269,37 @@ static void definirAbertura(double p, uint8_t origem) {   // 0.6.5: abertura do 
   aberturaDia = p; aberturaOrigem = origem; aberturaQuandoT = agoraParede();
   precisaAbertura = false; aberturaEsperaStream = false;
   time_t d = aberturaDiaT; struct tm lt; localtime_r(&d, &lt);
-  char n[20]; milhar(llround(p), n, sizeof n);
-  registrar("abertura do dia %02d/%02d: R$ %s (%s)", lt.tm_mday, lt.tm_mon + 1, n,
+  char n[24]; precoBR(p, casasPreco(p), n, sizeof n);
+  const InfoPar& ip = parCot[slotPrincipal()].info;
+  registrar("abertura do dia %02d/%02d (%s): %s%s%s (%s)", lt.tm_mday, lt.tm_mon + 1, ip.rotulo, ip.prefixo, ip.prefixo[0] ? " " : "", n,
             origem == AB_STREAM ? "1ª cotação depois de 00:00" : origem == AB_VELAS ? "das velas carregadas" : "vela de 1 h das 00:00");
 }
 
 // 0.6.5: vela em curso de cada gráfico pelo preço (o stream não manda mais velas)
-static void velasPorPreco(uint32_t t, float p) {
+static void velasPorPreco(uint8_t slot, uint32_t t, float p) {
   if (!ligaGrafico) return;
   bool mudou = false;
   for (uint8_t g = 0; g < nGraf; g++)
-    mudou |= velaPorPreco(graf[g].v, graf[g].n, PERIODOS[graf[g].per].n, PERIODOS[graf[g].per].seg, t, p);
+    if (slotGraf(g) == slot) mudou |= velaPorPreco(graf[g].v, graf[g].n, PERIODOS[graf[g].per].n, PERIODOS[graf[g].per].seg, t, p);
   if (mudou) velasPeloPreco++;
 }
 
-static void novaCotacao(double ultimo, double abertura, uint32_t tE) {
+static void novaCotacao(uint8_t slot, double ultimo, double abertura, uint32_t tE) {
+  ParCot& pc = parCot[slot];               // 0.7.6: cada par tem a sua cotação; a Principal usa a do par dela
+  pc.preco = ultimo; pc.var24 = (ultimo / abertura - 1.0) * 100.0; pc.temDado = true; pc.cotacoes++;
+  bool principal = slot == slotPrincipal();
   if (tE) {
     // 1ª cotação do dia novo, sem buraco desde antes da meia-noite (conferirDia): é a abertura do dia
-    if (aberturaEsperaStream && aberturaDiaT && tE >= aberturaDiaT) definirAbertura(ultimo, AB_STREAM);
-    ultimoTickerT = tE;
-    velasPorPreco(tE, (float)ultimo);
+    if (principal && aberturaEsperaStream && aberturaDiaT && tE >= aberturaDiaT) definirAbertura(ultimo, AB_STREAM);
+    if (principal) ultimoTickerT = tE;
+    velasPorPreco(slot, tE, (float)ultimo);
   }
-  preco = ultimo;
-  variacao = (ultimo / abertura - 1.0) * 100.0;   // pela abertura, como o miniTicker do BTC Status
   confirmar();
-  temDado = true;
+  if (principal) {
+    preco = ultimo;
+    variacao = pc.var24;                   // pela abertura, como o miniTicker do BTC Status
+    temDado = true;
+  }
   if (falhasSeguidas) {
     static char dv[24];
     duracao((millis() - falhaDesdeMs) / 1000, dv, sizeof dv);
@@ -1306,7 +1349,9 @@ static const IPAddress DNS_QUAD9(9, 9, 9, 9);
 #define DNS_PRAZO_MS 1500                  // por servidor (o pedido é repetido na metade do prazo)
 static IPAddress dnsPrincipal(9, 9, 9, 9); // 0.5.3: escolhido na página (padrão 9.9.9.9)
 static IPAddress dnsAplicado;              // o que este firmware pôs como 1º DNS do lwIP
-static IPAddress dnsRoteador;              // o que o DHCP entregou
+static IPAddress dnsRoteador;              // o que o DHCP da rede entregou (0.7.6: zerado ao cair ou trocar de rede)
+static bool dnsDhcp = false;               // 0.7.6: principal = o DNS do DHCP da rede (sem DNS público)
+#define DNS_CFG_DHCP 0xFFFFFFFFUL          // 0.7.6: dnsIp salvo para "DHCP da rede" (versões antigas leem Quad9)
 static uint64_t dnsBytesRx = 0, dnsBytesTx = 0;   // 0.6.0: tráfego do DNS próprio (UDP, sem cabeçalhos)
 static uint32_t dnsPeloPrincipal = 0, dnsPeloRoteador = 0, dnsPeloUltimoIp = 0, dnsFalhas = 0, dnsUltimoMs = 0;
 
@@ -1318,9 +1363,13 @@ static PGM_P nomeDns(const IPAddress& a) {
     case 0x01010101: case 0x01000001: return PSTR("Cloudflare");     // 1.1.1.1, 1.0.0.1
     case 0x08080808: case 0x08080404: return PSTR("Google");         // 8.8.8.8, 8.8.4.4
     case 0xD043DEDE: case 0xD043DCDC: return PSTR("OpenDNS");        // 208.67.222.222, 208.67.220.220
+    case 0x5E8C0E0E: case 0x5E8C0F0F: return PSTR("AdGuard");        // 94.140.14.14, 94.140.15.15 (0.7.6)
   }
+  if ((v >> 8) == 0x2D5A1C || (v >> 8) == 0x2D5A1E) return PSTR("NextDNS");   // 45.90.28.x, 45.90.30.x (0.7.6)
   return nullptr;
 }
+
+static void esquecerDnsRede() { dnsRoteador = IPAddress(); dnsAplicado = IPAddress(); }   // 0.7.6
 
 static void textoIp(const IPAddress& a, char* b, size_t n) { snprintf_P(b, n, PSTR("%u.%u.%u.%u"), a[0], a[1], a[2], a[3]); }
 
@@ -1329,9 +1378,17 @@ static void textoIp(const IPAddress& a, char* b, size_t n) { snprintf_P(b, n, PS
 static void ajustarServidoresDns(bool forcar) {
   if (WiFi.status() != WL_CONNECTED) return;
   IPAddress d0 = WiFi.dnsIP(0);
+  ip_addr_t a;
+  if (dnsDhcp) {                           // 0.7.6: o principal é o do DHCP da rede, sem reserva pública
+    if (d0.isSet() && d0 != dnsAplicado) dnsRoteador = d0;
+    if (!dnsRoteador.isSet()) return;
+    dnsPrincipal = dnsRoteador;
+    if (d0 != dnsRoteador) { ip_addr_set_ip4_u32(&a, (uint32_t)dnsRoteador); dns_setserver(0, &a); }
+    dnsAplicado = dnsRoteador;
+    return;
+  }
   if (!forcar && d0 == dnsPrincipal) return;
   if (d0.isSet() && d0 != dnsPrincipal && d0 != dnsAplicado) dnsRoteador = d0;   // não confundir o antigo principal
-  ip_addr_t a;
   ip_addr_set_ip4_u32(&a, (uint32_t)dnsPrincipal);
   dns_setserver(0, &a);
   dnsAplicado = dnsPrincipal;
@@ -1383,7 +1440,7 @@ static bool resolverHost(const char* host, IPAddress& ip) {
     dnsPeloPrincipal++;
   } else if (dnsRoteador.isSet() && dnsRoteador != dnsPrincipal && consultarDns(dnsRoteador, host, ip)) {
     dnsPeloRoteador++;
-    registrar("DNS: %s pelo roteador (%s não respondeu)", host, pr);
+    registrar("DNS: %s pelo DHCP da rede (%s não respondeu)", host, pr);
   } else if (ipHost[indiceHost(host)]) {
     ip = IPAddress(ipHost[indiceHost(host)]);
     dnsPeloUltimoIp++;
@@ -1393,7 +1450,7 @@ static bool resolverHost(const char* host, IPAddress& ip) {
     dnsFalhas++;
     dnsUltimoMs = millis() - t0;
     stDns.add((int32_t)dnsUltimoMs);
-    snprintf_P(ultimoErro, sizeof ultimoErro, PSTR("DNS: %s sem resposta (%s e roteador)"), host, pr);
+    snprintf_P(ultimoErro, sizeof ultimoErro, PSTR("DNS: %s sem resposta (%s e DHCP da rede)"), host, pr);
     return false;
   }
   dnsUltimoMs = millis() - t0;
@@ -1668,16 +1725,16 @@ static bool aoCorpoVelas(const char* p, size_t n, void* ctx) {
 // mais recentes. Sem hora (NTP), um pedido só. "pedir" faz o GET e alimenta L (testável no PC).
 #define HIST_LOTE 16          // 0.5.0: 16 velas ~3,6 KB, abaixo do handshake (3,8 KB): tudo no buffer de 4 KB
 typedef bool (*PedirVelas)(const char* caminho, LeitorVelas& L);
-static bool historicoPaginado(const char* intervalo, uint32_t baseS, uint16_t total, uint32_t agora, bool comHora,
+static bool historicoPaginado(const char* sim, const char* intervalo, uint32_t baseS, uint16_t total, uint32_t agora, bool comHora,
                               LeitorVelas& L, PedirVelas pedir) {
   uint32_t inicio = comHora ? (agora / baseS - (total - 1)) * baseS : 0;
   uint8_t paginas = (total + HIST_LOTE - 1) / HIST_LOTE + 2;   // limite de segurança
   for (uint8_t pg = 0; pg < paginas; pg++) {
     uint16_t lote = comHora ? HIST_LOTE : total;
     static char caminho[112];
-    if (comHora) snprintf_P(caminho, sizeof caminho, PSTR("/api/v3/klines?symbol=BTCBRL&interval=%s&startTime=%lu000&limit=%u"),
-                            intervalo, (unsigned long)inicio, lote);
-    else snprintf_P(caminho, sizeof caminho, PSTR("/api/v3/klines?symbol=BTCBRL&interval=%s&limit=%u"), intervalo, lote);
+    if (comHora) snprintf_P(caminho, sizeof caminho, PSTR("/api/v3/klines?symbol=%s&interval=%s&startTime=%lu000&limit=%u"),
+                            sim, intervalo, (unsigned long)inicio, lote);
+    else snprintf_P(caminho, sizeof caminho, PSTR("/api/v3/klines?symbol=%s&interval=%s&limit=%u"), sim, intervalo, lote);
     L.prof = L.campo = L.nTok = 0;
     L.nBase = 0;
     if (!pedir(caminho, L)) return false;
@@ -1700,7 +1757,7 @@ static bool buscarGrafico(uint8_t g, uint32_t agora) {
   memset(&L, 0, sizeof L);
   L.destino = graf[g].v; L.max = pr.n; L.seg = pr.seg;
   const uint16_t total = (uint16_t)pr.n * pr.mult + pr.mult - 1;   // mult - 1 a mais: 1ª agrupada incompleta
-  bool ok = historicoPaginado(pr.intervalo, pr.seg / pr.mult, total, agora, agora > 1700000000, L, pedirVelasHttp);
+  bool ok = historicoPaginado(parSim[slotGraf(g)], pr.intervalo, pr.seg / pr.mult, total, agora, agora > 1700000000, L, pedirVelasHttp);
   if (L.n) { graf[g].n = L.n; chaveGrafico[0] = 0; }
   if (ok && !L.n) { falha("histórico: resposta sem velas"); ok = false; }
   if (ok) { graf[g].precisa = false; loteGraficos++; loteVelas += L.n; }
@@ -1711,7 +1768,7 @@ static bool buscarGrafico(uint8_t g, uint32_t agora) {
 static bool aberturaPelasVelas() {
   if (!aberturaDiaT) return false;
   for (uint8_t g = 0; g < nGraf; g++) {
-    if (PERIODOS[graf[g].per].seg > 3600 || graf[g].precisa) continue;
+    if (PERIODOS[graf[g].per].seg > 3600 || graf[g].precisa || slotGraf(g) != slotPrincipal()) continue;
     for (uint8_t i = 0; i < graf[g].n; i++)
       if (graf[g].v[i].t == aberturaDiaT && graf[g].v[i].o > 0) { definirAbertura(graf[g].v[i].o, AB_VELAS); return true; }
   }
@@ -1725,8 +1782,8 @@ static bool buscarAbertura() {
   memset(&L, 0, sizeof L);
   L.destino = v; L.max = 1; L.seg = 3600;
   static char caminho[96];
-  snprintf_P(caminho, sizeof caminho, PSTR("/api/v3/klines?symbol=BTCBRL&interval=1h&startTime=%lu000&limit=1"),
-             (unsigned long)aberturaDiaT);
+  snprintf_P(caminho, sizeof caminho, PSTR("/api/v3/klines?symbol=%s&interval=1h&startTime=%lu000&limit=1"),
+             parSim[slotPrincipal()], (unsigned long)aberturaDiaT);
   aberturaPedidos++;
   loteAbertura = true;
   if (!pedirVelasHttp(caminho, L)) { aberturaFalhas++; return false; }
@@ -1736,9 +1793,18 @@ static bool buscarAbertura() {
 }
 
 // Gráficos com a mesma vela da Binance de um que já tem velas: copia (sem pedido; ex.: 4 h do 6 h)
+// 0.7.6: chave da vela da Binance de cada gráfico: intervalo e par ("15m#0"); só copia do mesmo par
+static void chavesVelas(const char** iv, uint8_t* nv) {
+  static char k[MAX_GRAF][8];
+  for (uint8_t g = 0; g < nGraf; g++) {
+    snprintf_P(k[g], sizeof k[g], PSTR("%s#%u"), PERIODOS[graf[g].per].intervalo, slotGraf(g));
+    iv[g] = k[g]; nv[g] = PERIODOS[graf[g].per].n;
+  }
+}
+
 static void copiarDasFontes() {
   const char* iv[MAX_GRAF]; uint8_t nv[MAX_GRAF];
-  for (uint8_t g = 0; g < nGraf; g++) { iv[g] = PERIODOS[graf[g].per].intervalo; nv[g] = PERIODOS[graf[g].per].n; }
+  chavesVelas(iv, nv);
   for (uint8_t g = 0; g < nGraf; g++) {
     if (!graf[g].precisa) continue;
     int8_t f = fonteVelas(g, nGraf, iv, nv);
@@ -1777,7 +1843,7 @@ static void buscarHistorico() {
     hostHist = primarioEmEspera ? histReserva : histPref;
   }
   const char* iv[MAX_GRAF]; uint8_t nv[MAX_GRAF];
-  for (uint8_t g = 0; g < nGraf; g++) { iv[g] = PERIODOS[graf[g].per].intervalo; nv[g] = PERIODOS[graf[g].per].n; }
+  chavesVelas(iv, nv);
   const char* host = HOSTS_HIST[hostHist];
   hostHistAtual = host;
   uint8_t nivelAntes = nivelDe(host);
@@ -1861,14 +1927,16 @@ static void aoQuadroWs(uint8_t op, bool fin, const char* d, uint16_t n, bool cor
   if (op != WS_TEXTO) return;
   if (strstr_P(d, PSTR("\"24hrMiniTicker\""))) {
     double c, o;
-    if (campoNumero(d, "c", c) && campoNumero(d, "o", o) && c > 0 && o > 0) {
+    int8_t slot = parDaMensagem(d, parSim, MAX_PARES);   // 0.7.6: par pelo campo "s"
+    if (slot < 0) { parSemPar++; wsDescartados++; }
+    else if (campoNumero(d, "c", c) && campoNumero(d, "o", o) && c > 0 && o > 0) {
       wsTickers++;
       wsTentativas = 0;
       // 0.6.5: hora do evento ("E", ms, sem aspas), para as velas e a virada do dia; sem ela, o relógio
       const char* pe = strstr_P(d, PSTR("\"E\":"));
       double tE = pe ? lerNumero(pe + 4, nullptr) : 0;
       time_t ag = time(nullptr);
-      novaCotacao(c, o, tE > 1.7e12 ? (uint32_t)(tE / 1000) : ag > 1700000000 ? (uint32_t)ag : 0);
+      novaCotacao((uint8_t)slot, c, o, tE > 1.7e12 ? (uint32_t)(tE / 1000) : ag > 1700000000 ? (uint32_t)ag : 0);
     } else {
       wsDescartados++;                      // preço ≤ 0 não é preço (armadilha 80 do BTC Status)
     }
@@ -1893,11 +1961,21 @@ static bool abrirWs() {
   char k64[28];
   wsBase64(chave, 16, k64);
   // 0.6.5: só o miniTicker; a vela em curso de cada gráfico vem do preço (velasPorPreco)
-  int n = snprintf_P(trabalho, sizeof trabalho, PSTR(
-                   "GET /stream?streams=btcbrl@miniTicker HTTP/1.1\r\nHost: %s:%u\r\n"
+  // 0.7.6: um miniTicker por par em uso, no mesmo stream combinado
+  char sims[MAX_PARES][TAM_SIMBOLO]; uint8_t ns = 0;
+  uint8_t uso = paresEmUso();
+  for (uint8_t i = 0; i < MAX_PARES; i++)
+    if ((uso & (1u << i)) && parSim[i][0]) memcpy(sims[ns++], parSim[i], TAM_SIMBOLO);
+  int n = snprintf_P(trabalho, sizeof trabalho, PSTR("GET /stream?streams="));   // o caminho direto no buffer
+  size_t c = caminhoStreams(sims, ns, trabalho + n, sizeof trabalho - n);
+  if (!c) c = strlcpy(trabalho + n, "btcbrl@miniTicker", sizeof trabalho - n);
+  n += (int)c;
+  n += snprintf_P(trabalho + n, sizeof trabalho - n, PSTR(
+                   " HTTP/1.1\r\nHost: %s:%u\r\n"
                    "Upgrade: websocket\r\nConnection: Upgrade\r\n"
                    "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nUser-Agent: BTC-Clock\r\n\r\n"),
                    s.host, s.porta, k64);
+  if (n >= (int)sizeof trabalho) { snprintf_P(ultimoErro, sizeof ultimoErro, PSTR("WS: pedido grande demais")); tls.stop(); return false; }
   if (tls.write((const uint8_t*)trabalho, n) != (size_t)n) { snprintf_P(ultimoErro, sizeof ultimoErro, PSTR("WS: envio")); tls.stop(); return false; }
   uint32_t prazo = millis() + PRAZO_REDE_MS;
   static char lin[96];
@@ -1930,7 +2008,8 @@ static void quedaWs(const char* motivo) {
   bool pedida = !strcmp_P(motivo, PSTR("buscar o histórico")) || !strcmp_P(motivo, PSTR("buscar a abertura do dia")) ||
                 !strcmp_P(motivo, PSTR("troca de período")) || !strcmp_P(motivo, PSTR("troca da CPU")) ||
                 !strcmp_P(motivo, PSTR("telas mudaram")) || !strcmp_P(motivo, PSTR("servidor escolhido")) ||
-                !strcmp_P(motivo, PSTR("voltar ao preferido")) || !strcmp_P(motivo, PSTR("verificar atualizações"));
+                !strcmp_P(motivo, PSTR("voltar ao preferido")) || !strcmp_P(motivo, PSTR("verificar atualizações")) ||
+                !strcmp_P(motivo, PSTR("troca de par"));   // 0.7.6
   if (pedida) silencioPausado = true;
   // caiu antes de 60 s (sem ser pedido nosso): conta como falha deste servidor
   if (durS < 60 && !pedida) falhaServidorWs();
@@ -2332,6 +2411,11 @@ static void montarGraficos(uint8_t mask, bool partida) {
   uint8_t ord[MAX_GRAF];
   uint8_t k = ordenarPeriodos(mask, dur, N_PERIODOS, ord);
   if (!k) { ord[0] = PERIODO_PADRAO; k = 1; }
+  uint8_t antes = graficosMask, marcados = 0;
+  for (uint8_t i = 0; i < k; i++) marcados |= (uint8_t)(1u << ord[i]);
+  // 0.7.6: período desmarcado volta ao par da Principal; um marcado agora começa com ele
+  for (uint8_t i = 0; i < N_PERIODOS; i++)
+    if (!(marcados & (1u << i)) || (!partida && !(antes & (1u << i)))) parTela[1 + i] = parTela[0];
   graficosMask = 0;
   for (uint8_t i = 0; i < k; i++) graficosMask |= (uint8_t)(1u << ord[i]);
   uint8_t novos = reordenarGraficos(graf, nGraf, ord, k);
@@ -2392,8 +2476,11 @@ static void juntarConfig(ConfigDados& d) {
   d.cpuMhz = cpuMhz;
   d.wsServidor = wsPref;
   d.histServidor = histPref;
-  d.dnsIp = dnsPrincipal == DNS_QUAD9 ? 0 : (uint32_t)dnsPrincipal;
+  d.dnsIp = dnsDhcp ? DNS_CFG_DHCP : dnsPrincipal == DNS_QUAD9 ? 0 : (uint32_t)dnsPrincipal;
   d.senhaNaoVista = senhaNaoVista;
+  for (uint8_t i = 0; i < MAX_PARES; i++) strlcpy(d.pares[i], parSim[i], sizeof d.pares[i]);   // 0.7.6
+  d.parPrincipal = parTela[0];
+  for (uint8_t i = 0; i < N_PERIODOS; i++) d.parPeriodos |= (uint16_t)((parTela[1 + i] & 3) << (2 * i));
   strlcpy(d.senha, senhaWeb, sizeof d.senha);
   strlcpy(d.ssid, ssidCfg, sizeof d.ssid);
   strlcpy(d.wifiSenha, passCfg, sizeof d.wifiSenha);
@@ -2410,6 +2497,72 @@ static bool senhaValida(const char* s) {
 
 // IPv4 que pode ser um DNS: não 0.x, não 127.x, nem multicast/reservado/broadcast (224 em diante)
 static bool dnsUtil(const IPAddress& a) { return a[0] != 0 && a[0] != 127 && a[0] < 224; }
+
+// 0.7.6: põe em uso uma tabela de pares e a posição de cada tela. Telas cujo símbolo mudou: a Principal
+// recomeça (cotação e abertura do dia do par novo) e cada gráfico busca o histórico do par novo; o
+// WebSocket é refeito com os pares em uso. Devolve true se algo mudou.
+static bool aplicarPares(const char (*sims)[TAM_SIMBOLO], const uint8_t* idx, bool partida) {
+  char antigo[1 + N_PERIODOS][TAM_SIMBOLO];
+  for (uint8_t t = 0; t < 1 + N_PERIODOS; t++) strlcpy(antigo[t], parSim[parTela[t]], TAM_SIMBOLO);
+  uint8_t usoAntes = paresEmUso();
+  char streamAntes[MAX_PARES][TAM_SIMBOLO]; uint8_t nAntes = 0;
+  for (uint8_t i = 0; i < MAX_PARES; i++) if (usoAntes & (1u << i)) strlcpy(streamAntes[nAntes++], parSim[i], TAM_SIMBOLO);
+  for (uint8_t i = 0; i < MAX_PARES; i++) {
+    if (strcmp(parSim[i], sims[i])) { parCot[i] = ParCot(); }   // posição com outro símbolo: sem cotação
+    strlcpy(parSim[i], sims[i], TAM_SIMBOLO);
+  }
+  memcpy(parTela, idx, sizeof parTela);
+  atualizarInfoPares();
+  if (partida) return false;
+  bool mudou = false, buscar = false;
+  if (strcmp(antigo[0], parSim[parTela[0]])) {             // Principal com outro par
+    mudou = true;
+    const ParCot& pc = parCot[parTela[0]];
+    temDado = pc.temDado; preco = pc.preco; variacao = pc.var24;
+    aberturaDia = 0; aberturaOrigem = AB_NENHUMA; aberturaEsperaStream = false; ultimoTickerT = 0;
+    precisaAbertura = varDia && aberturaDiaT;
+    if (precisaAbertura) buscar = true;
+    registrar("Principal: par %s", parCot[parTela[0]].info.rotulo);
+  }
+  for (uint8_t g = 0; g < nGraf; g++) {
+    uint8_t t = 1 + graf[g].per;
+    if (!strcmp(antigo[t], parSim[parTela[t]])) continue;
+    mudou = true;
+    graf[g].n = 0; graf[g].precisa = true; precisaHistorico = true; buscar |= ligaGrafico;
+    registrar("gráfico %s: par %s", PERIODOS[graf[g].per].id, parCot[parTela[t]].info.rotulo);
+  }
+  if (buscar) {
+    copiarDasFontes();
+    histFalhasSeguidas = 0; proximoHistMs = millis();
+  }
+  // o stream muda se o conjunto de símbolos em uso mudou
+  uint8_t uso = paresEmUso(); bool streamMudou = false;
+  for (uint8_t i = 0; i < MAX_PARES; i++) {
+    if (!(uso & (1u << i))) continue;
+    bool tinha = false;
+    for (uint8_t k = 0; k < nAntes; k++) if (!strcmp(streamAntes[k], parSim[i])) tinha = true;
+    if (!tinha) streamMudou = true;
+  }
+  if (mudou) { passoRodizio = 0xFF; chaveGrafico[0] = 0; redesenhar = true; }
+  if ((streamMudou || buscar) && wsAberto) { snprintf_P(wsMotivoQueda, sizeof wsMotivoQueda, PSTR("troca de par")); quedaWs(wsMotivoQueda); }
+  if (streamMudou || buscar) { wsTentativas = 0; wsProximaMs = millis(); }
+  return mudou;
+}
+
+// 0.7.6: tabela e posições salvas, conferidas: símbolo inválido = livre; tudo livre = BTCBRL; posição que
+// aponta para uma livre = a 1ª ocupada
+static void paresDaConfig(const ConfigDados& d, char (*sims)[TAM_SIMBOLO], uint8_t* idx) {
+  int8_t primeira = -1;
+  for (uint8_t i = 0; i < MAX_PARES; i++) {
+    char tmp[TAM_SIMBOLO]; memcpy(tmp, d.pares[i], TAM_SIMBOLO); tmp[TAM_SIMBOLO - 1] = 0;
+    if (!normalizarSimbolo(tmp, sims[i])) sims[i][0] = 0;
+    else if (primeira < 0) primeira = (int8_t)i;
+  }
+  if (primeira < 0) { strcpy_P(sims[0], PSTR(SIMBOLO_PADRAO)); primeira = 0; }
+  idx[0] = d.parPrincipal;
+  for (uint8_t i = 0; i < N_PERIODOS; i++) idx[1 + i] = (uint8_t)((d.parPeriodos >> (2 * i)) & 3);
+  for (uint8_t t = 0; t < 1 + N_PERIODOS; t++) if (idx[t] >= MAX_PARES || !sims[idx[t]][0]) idx[t] = (uint8_t)primeira;
+}
 
 // 0.5.3: servidores preferidos do WebSocket e do histórico. O preferido é usado primeiro; se falhar, as
 // reservas (os outros, na ordem da lista) e, depois de HIST_VOLTA_MS, ele de novo.
@@ -2458,6 +2611,11 @@ static void aplicarConfig(const ConfigDados& d, bool partida) {
   uint8_t mask = d.graficos & (uint8_t)((1u << N_PERIODOS) - 1);
   if (!mask) mask = (uint8_t)(1u << per);
   if (partida || mask != graficosMask) montarGraficos(mask, partida);
+  {                                        // 0.7.6: pares (depois dos gráficos: as posições salvas valem)
+    char sims[MAX_PARES][TAM_SIMBOLO]; uint8_t idx[1 + N_PERIODOS];
+    paresDaConfig(d, sims, idx);
+    aplicarPares(sims, idx, partida);
+  }
   intercalar = (d.opcoes & CFG_OP_INTERCALAR) != 0;
   atuLiga = (d.opcoes & CFG_OP_SEM_VERIFICAR) == 0;   // 0.7.2
   atuAuto = (d.opcoes & CFG_OP_ATU_AUTO) != 0;
@@ -2474,8 +2632,9 @@ static void aplicarConfig(const ConfigDados& d, bool partida) {
   agendarProtecao();
   cpuMhz = d.cpuMhz == 160 ? 160 : 80;     // o loop aplica (preloop_update_frequency)
   escolherServidores(d.wsServidor < N_WS ? d.wsServidor : 0, d.histServidor < N_HIST ? d.histServidor : 0, partida);
-  IPAddress dn = d.dnsIp && dnsUtil(IPAddress(d.dnsIp)) ? IPAddress(d.dnsIp) : DNS_QUAD9;
-  if (dn != dnsPrincipal) { dnsPrincipal = dn; if (!partida) ajustarServidoresDns(true); }
+  bool dh = d.dnsIp == DNS_CFG_DHCP;       // 0.7.6
+  IPAddress dn = dh ? (dnsRoteador.isSet() ? dnsRoteador : DNS_QUAD9) : d.dnsIp && dnsUtil(IPAddress(d.dnsIp)) ? IPAddress(d.dnsIp) : DNS_QUAD9;
+  if (dn != dnsPrincipal || dh != dnsDhcp) { dnsPrincipal = dn; dnsDhcp = dh; if (!partida) ajustarServidoresDns(true); }
   if (!partida) aplicarBrilho(brilho);     // limite de 50% a 160 MHz
   char sn[33]; strlcpy(sn, d.senha, sizeof sn);
   if (senhaValida(sn)) {
@@ -2784,20 +2943,45 @@ static void apiStatus() {
   EnvioJson j;
   uint32_t agora = millis();
   // Cotação
+  const InfoPar& ipr = parCot[slotPrincipal()].info;   // 0.7.6: par da Principal
+  j.texto(PSTR("par"), ipr.rotulo);
   if (temDado) {                           // sem printf de ponto flutuante (flash e pilha)
-    char p[20]; milhar(llround(preco), p, sizeof p);         // o BTC/BRL é cotado em reais inteiros
+    char p[24]; precoBR(preco, casasPreco(preco), p, sizeof p);
     long long v = llround(variacao * 100), va = v < 0 ? -v : v;
-    j.fmt(PSTR("cotacao"), PSTR("R$ %s · %c%lld,%02lld%%"), p, v < 0 ? '-' : '+', va / 100, va % 100);
+    j.fmt(PSTR("cotacao"), PSTR("%s%s%s · %c%lld,%02lld%%"), ipr.prefixo, ipr.prefixo[0] ? " " : "", p,
+          v < 0 ? '-' : '+', va / 100, va % 100);
   } else {
     j.textoP(PSTR("cotacao"), PSTR("aguardando"));
+  }
+  {                                        // 0.7.6: tabela de pares, posição de cada tela e os em uso
+    j.fmt(PSTR("pares"), PSTR("%s,%s,%s"), parSim[0], parSim[1], parSim[2]);
+    char t[1 + N_PERIODOS + 1];
+    for (uint8_t i = 0; i < 1 + N_PERIODOS; i++) t[i] = (char)('0' + parTela[i]);
+    t[1 + N_PERIODOS] = 0;
+    j.texto(PSTR("pares_idx"), t);         // Principal e os períodos na ordem de PERIODOS
+    uint8_t uso = paresEmUso();
+    static const char CH[MAX_PARES][7] PROGMEM = {"par_d0", "par_d1", "par_d2"};
+    for (uint8_t i = 0; i < MAX_PARES; i++) {
+      if (!(uso & (1u << i))) continue;
+      const ParCot& pc = parCot[i];
+      char p[24], c[16];
+      milhar(pc.cotacoes, c, sizeof c);
+      if (pc.temDado) {
+        precoBR(pc.preco, casasPreco(pc.preco), p, sizeof p);
+        long long v = llround(pc.var24 * 100), va = v < 0 ? -v : v;
+        j.fmt(CH[i], PSTR("%s · %s%s%s · %c%lld,%02lld%% · %s cotações"), pc.info.rotulo, pc.info.prefixo,
+              pc.info.prefixo[0] ? " " : "", p, v < 0 ? '-' : '+', va / 100, va % 100, c);
+      } else j.fmt(CH[i], PSTR("%s · aguardando"), pc.info.rotulo);
+    }
   }
   {                                        // 0.6.5: variação no dia (nos dois modos, quando conhecida)
     time_t t = time(nullptr);
     bool hoje = aberturaDia > 0 && aberturaDiaT && t > 1700000000 && meiaNoiteLocal((uint32_t)t, FUSO_S) == aberturaDiaT;
     if (hoje && temDado) {
-      char a[20]; milhar(llround(aberturaDia), a, sizeof a);
+      char a[24]; precoBR(aberturaDia, casasPreco(aberturaDia), a, sizeof a);
       long long v = llround((preco / aberturaDia - 1.0) * 10000), va = v < 0 ? -v : v;
-      j.fmt(PSTR("var_dia"), PSTR("%c%lld,%02lld%% (abertura R$ %s às 00:00)"), v < 0 ? '-' : '+', va / 100, va % 100, a);
+      j.fmt(PSTR("var_dia"), PSTR("%c%lld,%02lld%% (abertura %s%s%s às 00:00)"), v < 0 ? '-' : '+', va / 100, va % 100,
+            ipr.prefixo, ipr.prefixo[0] ? " " : "", a);
     } else if (aberturaEsperaStream) j.textoP(PSTR("var_dia"), PSTR("aguardando a 1ª cotação do dia"));
     else if (varDia && precisaAbertura) j.textoP(PSTR("var_dia"), PSTR("buscando a abertura do dia (a tela mostra a de 24 h)"));
     else if (!varDia) j.textoP(PSTR("var_dia"), PSTR("não buscada (Principal com a variação de 24 h)"));
@@ -2907,13 +3091,14 @@ static void apiStatus() {
     if (dnsRoteador.isSet()) textoIp(dnsRoteador, r, sizeof r); else strcpy_P(r, PSTR("-"));
     textoIp(dnsPrincipal, pr, sizeof pr);
     PGM_P nm = nomeDns(dnsPrincipal);
-    if (dnsPrincipal == dnsRoteador) strcpy_P(nome, PSTR("roteador"));
+    if (dnsDhcp || dnsPrincipal == dnsRoteador) strcpy_P(nome, PSTR("DHCP da rede"));
     else if (nm) strcpy_P(nome, nm);           // nomes de até 10 letras
     else strcpy_P(nome, PSTR("escolhido"));
-    j.texto(PSTR("dns_ip"), pr);
-    if (dnsPrincipal == dnsRoteador) j.fmt(PSTR("dns_servidores"), PSTR("%s (%s) · sem reserva de outro DNS"), pr, nome);
-    else j.fmt(PSTR("dns_servidores"), PSTR("%s (%s) · reserva %s (roteador)"), pr, nome, r);
-    j.fmt(PSTR("dns_consultas"), PSTR("%s %lu · roteador %lu · último IP %lu · falhas %lu"), nome, (unsigned long)dnsPeloPrincipal,
+    if (dnsDhcp) j.textoP(PSTR("dns_ip"), PSTR("dhcp")); else j.texto(PSTR("dns_ip"), pr);   // 0.7.6: a lista da página
+    if (dnsDhcp && !dnsRoteador.isSet()) j.textoP(PSTR("dns_servidores"), PSTR("DHCP da rede (ainda sem endereço)"));
+    else if (dnsDhcp || dnsPrincipal == dnsRoteador) j.fmt(PSTR("dns_servidores"), PSTR("%s (%s) · sem reserva de outro DNS"), pr, nome);
+    else j.fmt(PSTR("dns_servidores"), PSTR("%s (%s) · reserva %s (DHCP da rede)"), pr, nome, r);
+    j.fmt(PSTR("dns_consultas"), PSTR("%s %lu · DHCP da rede %lu · último IP %lu · falhas %lu"), nome, (unsigned long)dnsPeloPrincipal,
           (unsigned long)dnsPeloRoteador, (unsigned long)dnsPeloUltimoIp, (unsigned long)dnsFalhas);
     jsonUltimoP50Max(j, PSTR("dns_tempo"), stDns, dnsUltimoMs * 1000UL, 1000);
   }
@@ -2924,6 +3109,8 @@ static void apiStatus() {
   if (motivoUltimo == MR_WEB) j.textoP(PSTR("reset"), PSTR("pedido pela página"));
   else if (motivoUltimo == MR_VIGIA) j.textoP(PSTR("reset"), PSTR("vigia (30 min sem dados)"));
   else if (motivoUltimo == MR_OTA) j.textoP(PSTR("reset"), PSTR("firmware novo gravado pela página"));
+  else if (motivoUltimo == MR_GIT_BOTAO) j.textoP(PSTR("reset"), PSTR("atualização pelo GitHub (botão Instalar)"));
+  else if (motivoUltimo == MR_GIT_AUTO) j.textoP(PSTR("reset"), PSTR("atualização pelo GitHub (automática)"));
   else j.texto(PSTR("reset"), ESP.getResetReason().c_str());
   j.num(PSTR("reinicios_vigia"), reiniciosVigia);
   {
@@ -3414,13 +3601,49 @@ static void apiServidores() {
   responder(200, "ok");
 }
 
+// 0.7.6: par de uma tela. tela=p (Principal) ou o id do período (1h, 2h, ... 7d; marcado); s=símbolo da
+// Binance (ex.: XRPBRL). A página confere antes na própria Binance (exchangeInfo, pelo navegador); aqui só
+// o formato e o limite de MAX_PARES pares diferentes nas telas em uso.
+static void apiPar() {
+  if (!autorizado()) return;
+  String t = server.arg("tela"), v = server.arg("s");
+  t.trim(); v.trim();
+  char sim[TAM_SIMBOLO];
+  if (v.length() >= TAM_SIMBOLO || !normalizarSimbolo(v.c_str(), sim)) { responder(400, "símbolo inválido (ex.: XRPBRL)"); return; }
+  uint8_t tela = 0;
+  if (t != F("p")) {
+    uint8_t i = 0;
+    while (i < N_PERIODOS && t != PERIODOS[i].id) i++;
+    if (i == N_PERIODOS) { responder(400, "tela desconhecida (p, 1h, 2h, 4h, 6h, 12h, 1d, 3d, 7d)"); return; }
+    if (!(graficosMask & (1u << i))) { responder(409, "marque o período antes de escolher o par dele"); return; }
+    tela = 1 + i;
+  }
+  if (!strcmp(parSim[parTela[tela]], sim)) { responder(200, "ok"); return; }
+  char sims[MAX_PARES][TAM_SIMBOLO]; uint8_t idx[1 + N_PERIODOS]; bool usada[1 + N_PERIODOS];
+  memcpy(sims, parSim, sizeof sims); memcpy(idx, parTela, sizeof idx);
+  usada[0] = true;                          // os períodos marcados contam mesmo com o Gráfico desligado
+  for (uint8_t i = 0; i < N_PERIODOS; i++) usada[1 + i] = (graficosMask & (1u << i)) != 0;
+  if (!atribuirPar(sims, idx, usada, 1 + N_PERIODOS, tela, sim)) {
+    responder(409, "no máximo 3 pares diferentes ao mesmo tempo (entre a Principal e os gráficos)"); return;
+  }
+  // telas fora de uso apontam para o par da Principal (não seguram uma posição da tabela)
+  for (uint8_t i = 0; i < 1 + N_PERIODOS; i++) if (!usada[i]) idx[i] = idx[0];
+  aplicarPares(sims, idx, false);
+  responder(200, "ok");
+}
+
 // 0.5.3: DNS principal. Vazio = padrão (9.9.9.9). Antes de aplicar, uma consulta de teste por ele;
 // se não responder, fica o anterior (um DNS mudo custaria 1,5 s em cada conexão).
+// 0.7.6: ip=dhcp = o DNS do DHCP da rede (acompanha a rede em que o relógio estiver).
 static void apiDns() {
   if (!autorizado()) return;
   String v = server.arg("ip"); v.trim();
   IPAddress novo = DNS_QUAD9;
-  if (v.length() && (!novo.fromString(v) || !dnsUtil(novo))) { responder(400, "IP inválido (ex.: 9.9.9.9)"); return; }
+  bool dh = v == F("dhcp");
+  if (dh) {
+    if (!dnsRoteador.isSet()) { responder(409, "o DHCP da rede ainda não informou um DNS"); return; }
+    novo = dnsRoteador;
+  } else if (v.length() && (!novo.fromString(v) || !dnsUtil(novo))) { responder(400, "IP inválido (ex.: 9.9.9.9)"); return; }
   if (WiFi.status() != WL_CONNECTED) { responder(409, "sem Wi-Fi: não dá para testar o DNS agora"); return; }
   IPAddress r;
   uint32_t t0 = millis();
@@ -3436,6 +3659,7 @@ static void apiDns() {
   }
   textoIp(r, b, sizeof b);
   dnsPrincipal = novo;
+  dnsDhcp = dh;
   ajustarServidoresDns(true);
   registrar("DNS: principal %s (teste: %s em %lu ms)", a, b, (unsigned long)ms);
   snprintf_P(m, sizeof m, PSTR("%s respondeu em %lu ms (%s = %s); em uso"), a, (unsigned long)ms, HOSTS_HIST[0], b);
@@ -3539,6 +3763,7 @@ static void iniciarWeb() {
   server.on("/api/zerar", HTTP_POST, apiZerar);
   server.on("/api/servidores", HTTP_GET, apiServidores);
   server.on("/api/dns", HTTP_GET, apiDns);
+  server.on("/api/par", HTTP_GET, apiPar);           // 0.7.6
   server.on("/update", HTTP_GET, []() {    // antes do ota.setup: vale esta página (com confirmação)
     if (!autorizado(true)) return;
     server.sendHeader(F("Cache-Control"), F("no-store"));
@@ -3811,7 +4036,7 @@ static void setupAtualizacao() {
     atuMsg(PSTR("%s instalada (antes %s)"), atuM.versao, FW_VERSAO);
     telaAtu("Gravado. Reiniciando...", "Não desligue o relógio");
     delay(1500);
-    reiniciarPor(MR_OTA);                  // o eboot copia a imagem nova na partida
+    reiniciarPor(atuPedidoAuto ? MR_GIT_AUTO : MR_GIT_BOTAO);   // o eboot copia a imagem nova na partida
   }
   atuMsg(PSTR("não instalada: %s"), atuErro);
   logoDesenhar(saidaTFT, "Atualização não instalada", atuErro, "O firmware atual continua", FW_VERSAO);
@@ -3837,12 +4062,13 @@ static void vigiarAutomatica() {
   atuAutoDia = dia;
   rtcGravar(25, dia);
   registrar("atualização automática: instalando %s", atuM.versao);
+  atuInstalarAuto = true;
   atuInstalarEm = millis() | 1;
 }
 
 // Pedido da página: reinicia em modo atualização
 static void pedirInstalacao() {
-  rtcGravar(6, RTC_ATU_PEDIDO);
+  rtcGravar(6, atuInstalarAuto ? RTC_ATU_AUTO : RTC_ATU_PEDIDO);
   registrar("atualização: reiniciando para instalar %s", atuM.versao);
   reiniciarPor(MR_ATU);
 }
@@ -3966,7 +4192,7 @@ void setup() {
   registrar("%s %s, partida %lu, reset: %s", FW_NOME, FW_VERSAO, (unsigned long)boots,
             ESP.getResetReason().c_str());
   registrarPartida();                      // 0.6.9: desligado antes de 10 s na partida anterior? senha na tela
-  if (motivoUltimo == MR_OTA || motivoUltimo == MR_ATU) {
+  if (motivoUltimo == MR_OTA || motivoUltimo == MR_ATU || motivoUltimo == MR_GIT_BOTAO || motivoUltimo == MR_GIT_AUTO) {
     if (atuInstMsg[0]) registrar("atualização: última instalação: %s", atuInstMsg);
   }
   if (travasSeguidas) registrar("partida depois de um travamento (%lu seguido(s); %u levam ao modo seguro)",

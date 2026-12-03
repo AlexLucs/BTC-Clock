@@ -4,10 +4,12 @@ Uso:  py gerar_fontes.py [--fontes PASTA] [--saida ../fontes.h]
 
 Cada "face" é um peso da Inter num tamanho fixo, só com os caracteres usados.
 Os glifos são desenhados pelo próprio Pillow (o mesmo rasterizador do btc_tela.py),
-guardados com 4 bits de transparência e comprimidos por sequências repetidas,
-lidas em ordem de linha por toda a área do glifo:
-  byte = (alfa << 4) | n;  n 0..14 -> n+1 pixels;  n = 15 -> mais um byte e,
-  com ele, 16 + e pixels (16..271).
+guardados com 4 bits de transparência, lidos em ordem de linha por toda a área
+do glifo, numa sequência de meios bytes (nibbles; o mais alto de cada byte primeiro).
+0.7.6: cada nibble é um alfa. Alfa 0 ou 15 vem seguido do comprimento da sequência
+menos 1, em grupos de 3 bits (do menos significativo; bit 3 = vem mais um grupo);
+qualquer outro alfa vale um pixel. Cada glifo começa num byte inteiro. (Até a 0.7.5:
+byte = (alfa << 4) | n, ~25% maior.)
 
 O btc_tela.py escolhe o tamanho exato que cabe na área. No relógio não cabem
 dezenas de tamanhos, então há uma escala de tamanhos por elemento e o firmware
@@ -25,18 +27,21 @@ TNUM = ["tnum"]
 AQUI = os.path.dirname(os.path.abspath(__file__))
 
 DIGITOS = "0123456789"
+LETRAS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+PREFIXOS = "R$US€"          # 0.7.6: R$, US$ e € (pares.h)
 
 # (nome, peso, tamanho, caracteres)  — tamanhos vêm das medições do btc_tela.py
 FACES = [
-    # cabeçalho: "BTC/BRL" SemiBold 15; "B" do logo ExtraBold 14
-    ("SB15", "SemiBold", 15, "BTC/RL"),
-    ("XB14", "ExtraBold", 14, "B"),
+    # cabeçalho: par ("BTC/BRL", 0.7.6: qualquer par) SemiBold 15; inicial do logo ExtraBold 14
+    ("SB15", "SemiBold", 15, LETRAS + DIGITOS + "/"),
+    ("XB14", "ExtraBold", 14, LETRAS + DIGITOS),
     # rótulo do painel: "VARIAÇÃO 24H", avisos de atraso e de espera, SemiBold 11
     ("SB11", "SemiBold", 11, "ABCDEFGHIJKLMNOPQRSTUVWXYZÁÃÇÍÓ" + DIGITOS + " ·:/."),
     # 0.6.6: período da tela Gráfico ("6 H · 15 MIN", "1 SEMANA · 8 H"), SemiBold 16 (era o SB11)
-    ("RT16", "SemiBold", 16, DIGITOS + " ·ADEHIMNS"),
+    # 0.7.6: com o par antes ("XRP/BRL · 1 DIA · 1 H")
+    ("RT16", "SemiBold", 16, LETRAS + DIGITOS + " ·/"),
     # tela Gráfico: preço atual (Bold 20) e variação do período (ExtraBold 17) no topo
-    ("HB20", "Bold", 20, "R$ " + DIGITOS + "."),
+    ("HB20", "Bold", 20, PREFIXOS + " " + DIGITOS + ".,"),
     ("HX17", "ExtraBold", 17, "+-%," + DIGITOS),
     # rodapé "dd/mm/aaaa · hh:mm:ss": o btc_tela.py usa 17 ou 18
     ("SB18", "SemiBold", 18, DIGITOS + "/ ·:-"),
@@ -103,8 +108,8 @@ def acrescentar_faces(pastas):
     TAMANHOS_PRECO = sorted({tamanho_preco(bold, m) for m in MODELOS_PRECO}, reverse=True)
     TAMANHOS_VAR = sorted({tamanho_var(xbold, m) for m in MODELOS_VAR}, reverse=True)
     for t in TAMANHOS_PRECO:
-        FACES.append((f"PR{t}", "Bold", t, DIGITOS + "."))
-        FACES.append((f"PRs{t}", "Bold", max(8, round(t * 0.40)), "R$"))
+        FACES.append((f"PR{t}", "Bold", t, DIGITOS + ".,"))   # 0.7.6: vírgula das casas decimais
+        FACES.append((f"PRs{t}", "Bold", max(8, round(t * 0.40)), PREFIXOS))
     for t in TAMANHOS_VAR:
         FACES.append((f"VA{t}", "ExtraBold", t, DIGITOS + ","))
         FACES.append((f"VAs{t}", "ExtraBold", max(8, round(t * 0.45)), "+-%"))
@@ -121,19 +126,28 @@ def achar_fonte(pastas, peso):
 
 
 def rle(alfas):
-    out = bytearray()
+    nib = []
     i = 0
     while i < len(alfas):
         a = alfas[i]
         n = 1
-        while i + n < len(alfas) and alfas[i + n] == a and n < 271:
-            n += 1
-        if n <= 15:
-            out.append((a << 4) | (n - 1))
+        if a in (0, 15):
+            while i + n < len(alfas) and alfas[i + n] == a:
+                n += 1
+            nib.append(a)
+            m = n - 1
+            while True:
+                if m < 8:
+                    nib.append(m)
+                    break
+                nib.append(8 | (m & 7))
+                m >>= 3
         else:
-            out += bytes(((a << 4) | 15, n - 16))
+            nib.append(a)
         i += n
-    return out
+    if len(nib) % 2:
+        nib.append(0)
+    return bytes((nib[k] << 4) | nib[k + 1] for k in range(0, len(nib), 2))
 
 
 def glifo(fonte, ch, feats=TNUM):
@@ -177,6 +191,8 @@ def main():
             defs.append(f"  {{{ord(ch)}, {g['x']}, {g['y']}, {g['w']}, {g['h']}, "
                         f"{round(g['av'] * 16)}, {len(dados)}}}")
             dados += g["dados"]
+        if len(dados) > 65535:
+            raise SystemExit(f"{nome}: dados acima de 64 KB (ofs é de 16 bits)")
         linhas.append(f"static const GlifoDef G_{nome}[] PROGMEM = {{")
         linhas.append(",\n".join(defs))
         linhas.append("};")
@@ -186,7 +202,7 @@ def main():
         linhas.append("};")
         linhas.append(f"static const Face F_{nome} = {{G_{nome}, D_{nome}, {len(chars)}, {tam}}};")
         linhas.append("")
-        tam_bytes = len(dados) + len(chars) * 12
+        tam_bytes = len(dados) + len(chars) * 10
         total += tam_bytes
         resumo.append(f"{nome:7} {peso:9} {tam:3}px {len(chars):3} glifos {tam_bytes:6} B")
 

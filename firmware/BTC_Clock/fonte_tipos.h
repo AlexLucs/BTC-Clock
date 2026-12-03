@@ -7,12 +7,12 @@
 #define PROGMEM
 #endif
 
-struct GlifoDef {        // 12 bytes, na flash
+struct GlifoDef {        // 10 bytes, na flash (0.7.6: ofs de 16 bits; eram 12)
   uint16_t cod;          // código Unicode
   int8_t   x, y;         // canto do bitmap em relação à origem (linha de base)
   uint8_t  w, h;         // tamanho do bitmap
   uint16_t av16;         // avanço em 1/16 px
-  uint32_t ofs;          // início dos dados comprimidos
+  uint16_t ofs;          // início dos dados comprimidos (byte)
 };
 
 struct Face {
