@@ -45,8 +45,8 @@ static void testesUnitarios() {
   infoPar("BTCEUR", i);  CONFERE(!strcmp(i.rotulo, "BTC/EUR") && !strcmp(i.prefixo, "€"));
   infoPar("ABCXYZ", i);  CONFERE(!strcmp(i.rotulo, "ABCXYZ") && !strcmp(i.prefixo, ""));
 
-  CONFERE(casasPreco(512345) == 0 && casasPreco(10000) == 0 && casasPreco(9999.9) == 1);
-  CONFERE(casasPreco(3123.4) == 1 && casasPreco(12.3) == 3 && casasPreco(1.5) == 4);
+  CONFERE(casasPreco(512345) == 0 && casasPreco(10000) == 0 && casasPreco(9999.9) == 2);
+  CONFERE(casasPreco(3123.4) == 2 && casasPreco(12.3) == 3 && casasPreco(1.5) == 4 && casasPreco(150) == 2);
   CONFERE(casasPreco(0.123) == 5 && casasPreco(0.0000123) == 6 && casasPreco(0) == 0);
 
   char b[32];

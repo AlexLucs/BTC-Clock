@@ -4,6 +4,14 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+#ifdef ARDUINO
+#include <pgmspace.h>
+#else
+#ifndef PROGMEM
+#define PROGMEM
+#endif
+#define memcpy_P memcpy
+#endif
 
 #define MAX_PARES 3
 #define TAM_SIMBOLO 16              // "1000SATSFDUSD" e afins cabem (15 caracteres + 0)
@@ -23,42 +31,44 @@ static inline bool normalizarSimbolo(const char* in, char* out) {
 }
 
 // Moeda da cotação pelo final do símbolo (a mais longa primeiro) e o prefixo do preço na tela.
-struct Cotacao { const char* sufixo; const char* prefixo; };
-static const Cotacao COTACOES[] = {
+// 0.7.7: tabela na flash (textos dentro da estrutura); leitura por memcpy_P
+struct Cotacao { char sufixo[6]; char prefixo[5]; };
+static const Cotacao COTACOES[] PROGMEM = {
   {"FDUSD", "US$"}, {"USDT", "US$"}, {"USDC", "US$"}, {"BRL", "R$"}, {"EUR", "€"}, {"USD", "US$"},
   {"BTC", ""}, {"ETH", ""}, {"BNB", ""}, {"TRY", ""},
 };
 
 struct InfoPar {                    // valores iniciais: nunca um ponteiro nulo antes do infoPar()
   char rotulo[TAM_SIMBOLO + 1] = "BTC/BRL";   // "ETH/BRL" (ou o símbolo inteiro, se a cotação não for conhecida)
-  const char* prefixo = "R$";       // "R$", "US$", "€" ou ""
+  char prefixo[5] = "R$";           // "R$", "US$", "€" ou "" (0.7.7: cópia, a tabela está na flash)
   char inicial = 'B';               // letra do logo (moeda base)
 };
 
 static inline void infoPar(const char* sim, InfoPar& i) {
   size_t n = strlen(sim);
-  i.prefixo = "";
+  i.prefixo[0] = 0;
   i.inicial = sim[0] ? sim[0] : 'B';
   strncpy(i.rotulo, sim, sizeof i.rotulo - 1); i.rotulo[sizeof i.rotulo - 1] = 0;
-  for (const Cotacao& c : COTACOES) {
+  for (const Cotacao& cf : COTACOES) {
+    Cotacao c; memcpy_P(&c, &cf, sizeof c);
     size_t k = strlen(c.sufixo);
     if (n > k + 1 && !strcmp(sim + n - k, c.sufixo)) {
       memcpy(i.rotulo, sim, n - k);
       i.rotulo[n - k] = '/';
       strcpy(i.rotulo + n - k + 1, c.sufixo);
-      i.prefixo = c.prefixo;
+      memcpy(i.prefixo, c.prefixo, sizeof i.prefixo);
       return;
     }
   }
 }
 
-// Casas decimais do preço: ~5 algarismos significativos, no máximo 6 casas. 10.000 ou mais: nenhuma (o
-// BTC/BRL fica como sempre foi). Ex.: 3.123,4 · 12,345 · 0,12345 · 0,000123.
+// Casas decimais do preço: ~5 algarismos significativos, no mínimo 2 e no máximo 6 casas (0.7.7: mínimo
+// 2, Leon). 10.000 ou mais: nenhuma (o BTC/BRL fica como sempre foi). Ex.: 3.123,44 · 12,345 · 0,12345.
 static inline uint8_t casasPreco(double p) {
   if (!(p > 0) || p >= 10000) return 0;
   int e = (int)floor(log10(p));
   int c = 4 - e;
-  return (uint8_t)(c < 0 ? 0 : c > 6 ? 6 : c);
+  return (uint8_t)(c < 2 ? 2 : c > 6 ? 6 : c);
 }
 
 // Caminho do stream combinado: "btcbrl@miniTicker/ethbrl@miniTicker". Devolve o tamanho (0 = não coube).

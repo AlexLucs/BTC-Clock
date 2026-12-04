@@ -18,6 +18,9 @@
 // 0.7.5: atualização automática (opção): versão nova detectada é instalada entre 02:00 e 05:00, no máximo
 // uma tentativa automática por dia. Resposta da página que passa de 2 s (navegador que não lê) é cortada:
 // até a 0.7.4 cada parte esperava até 5 s, e um GET /api/log parou o loop 21 s (01/12 19:21).
+// 0.7.7: Principal com até 3 pares e gráficos livres (período + par, até 3), rodízio agrupado por par;
+// cotação inicial pelo REST; sonda que se ajusta (20 a 60 s); preço com no mínimo 2 casas; abertura do dia
+// por par; constantes da RAM para a flash.
 // 0.7.6: sonda após 20 s sem confirmação e queda após 30 s de silêncio; DNS escolhido numa lista (Quad9,
 // Cloudflare, Google, OpenDNS, AdGuard, NextDNS, DHCP da rede ou outro); a reserva é o DNS do DHCP da rede,
 // zerado ao cair ou trocar de rede; motivo da partida após instalar pelo GitHub; até 3 pares da Binance
@@ -136,7 +139,7 @@ size_t umm_get_oom_count(void);            // pedidos de memória recusados
 // Configuração fixa (a página de configuração entra na fase 4)
 // ---------------------------------------------------------------------------
 #define FW_NOME   "BTC Clock"
-#define FW_VERSAO "0.7.6"
+#define FW_VERSAO "0.7.7"
 
 static const char ADMIN_USER[] = "admin";
 
@@ -181,7 +184,8 @@ static uint8_t proximoHist(uint8_t i) { do { i = (uint8_t)((i + 1) % N_HIST); } 
 
 // Períodos do gráfico: intervalo da vela na Binance, nº de velas, duração (s), rótulo
 // intervalo = vela da Binance; seg = vela mostrada (múltiplo do intervalo: velas agrupadas)
-struct Periodo { const char* id; const char* intervalo; uint8_t n; uint32_t seg; uint8_t mult; const char* rotulo; };
+// 0.7.7: textos dentro da estrutura e a tabela na flash (PROGMEM); leitura por PER(i), uma cópia na pilha
+struct Periodo { char id[4]; char intervalo[4]; uint8_t n; uint32_t seg; uint8_t mult; char rotulo[18]; };
 // Intervalos válidos na Binance: 1m 3m 5m 15m 30m 1h 2h 4h 6h 8h 12h 1d 3d 1w 1M
 // ("3h" NÃO existe: o histórico dava HTTP 400 e o stream não mandava velas).
 // ~20 velas por período (Leon). 10 min não existe na Binance: agrupa velas de 5 min.
@@ -192,7 +196,7 @@ struct Periodo { const char* id; const char* intervalo; uint8_t n; uint32_t seg;
 // Nenhum período agrupa mais velas (mult 1 em todos); o agrupamento continua no código.
 // 0.6.2 (Leon): sai o 5 dias (a posição 3 passa a ser o 3 dias, o mais parecido, para quem tinha 5 dias
 // salvo); entram 2 h (24 de 5 min) e 1 semana (21 de 8 h). Todos com até 2 pedidos de 16 velas.
-static const Periodo PERIODOS[] = {
+static const Periodo PERIODOS[] PROGMEM = {
   {"4h", "15m", 16, 900, 1, "4 H · 15 MIN"},
   {"6h", "15m", 24, 900, 1, "6 H · 15 MIN"},
   {"1d", "1h", 24, 3600, 1, "1 DIA · 1 H"},
@@ -203,6 +207,7 @@ static const Periodo PERIODOS[] = {
   {"7d", "8h", 21, 28800, 1, "1 SEMANA · 8 H"},
 };
 #define N_PERIODOS (sizeof PERIODOS / sizeof PERIODOS[0])
+static inline Periodo PER(uint8_t i) { Periodo p; memcpy_P(&p, &PERIODOS[i], sizeof p); return p; }
 #define PERIODO_PADRAO 2            // 1 dia
 #define MAX_VELAS  MAX_VELAS_GRAF   // maior n da tabela (24; tela.cpp: MAX_RETANGULOS = 2 por vela + 3)
 #define DUR_PRINCIPAL_S 20          // rodízio
@@ -227,7 +232,10 @@ static const ServidorWs SERVIDORES_WS[] = {{"data-stream.binance.vision", 443}, 
 // Binance, a cada ~20 s, não contam) e a conexão cai se ela não for respondida em 10 s. Até a 0.7.2: sonda
 // após 5 s sem nenhum quadro e queda após 10 s sem nenhum quadro; como os pings zeravam essa contagem, uma
 // conexão que só mandava pings ficou 4 min sem cotação (0.7.1, 01/12), e as sondas eram ~85% do enviado.
-#define WS_SONDA_MS        20000    // sem confirmação → LIST_SUBSCRIPTIONS (0.7.6: era 15 s)
+#define WS_SONDA_MS        20000    // sem confirmação → LIST_SUBSCRIPTIONS (0.7.6: era 15 s); 0.7.7: o mínimo
+#define WS_SONDA_MAX_MS    60000    // 0.7.7: o intervalo sobe até aqui com os pares parados (wsSondaIntMs)
+#define WS_SONDA_SOBE_MS   10000    // sonda respondida sem cotação desde a anterior: +10 s
+#define WS_SONDA_DESCE_MS   2000    // cotação que chegou com folga (antes da metade do intervalo): -2 s
 #define WS_SONDA_PRAZO_MS  10000    // sonda sem resposta → queda
 #define WS_SILENCIO_MS     30000    // nenhum quadro (nem ping) → queda (0.7.6: era 25 s)
 #define WS_ESPERA_MAX_MS   60000    // reconexão: 1 s → 60 s, ×(0,5–1)
@@ -445,8 +453,7 @@ static const char* nomeWs(uint8_t i) {
   return b;
 }
 static uint8_t  hostHist = 0;            // HOSTS_HIST em uso; troca quando o histórico falha
-static bool     temDado = false;
-static double   preco = 0, variacao = 0;
+static bool     temDado = false;           // 0.7.7: alguma cotação já chegou (de qualquer par); os preços ficam em parCot
 static uint32_t ultimoOkMs = 0;           // última confirmação (cotação ou resposta à sonda)
 static char     ultimoErro[112] = "";
 static uint32_t falhasSeguidas = 0, falhaDesdeMs = 0;
@@ -502,22 +509,20 @@ static bool     loteAbertura = false;
 // pedido da vela de 1 h das 00:00 na conexão do histórico (partida, ou WebSocket fora na virada).
 static bool     varDia = false, intercalar = false;
 enum : uint8_t { AB_NENHUMA, AB_STREAM, AB_VELAS, AB_HISTORICO };
-static double   aberturaDia = 0;
 static uint32_t aberturaDiaT = 0;          // meia-noite local do dia em curso (s, UTC; 0 = sem hora ainda)
-static uint8_t  aberturaOrigem = AB_NENHUMA;
-static bool     aberturaEsperaStream = false, precisaAbertura = false;
-static uint32_t aberturaEsperaMs = 0, aberturaPedidos = 0, aberturaFalhas = 0, aberturaQuandoT = 0;
-static uint32_t ultimoTickerT = 0;         // hora (campo E) do último miniTicker, s
-// 0.7.6: pares da Binance. Tabela de até MAX_PARES símbolos; cada tela aponta para uma posição dela:
-// parTela[0] = Principal, parTela[1 + i] = gráfico do período PERIODOS[i]. Os globais temDado, preco e
-// variacao (e a abertura do dia) são sempre os do par da Principal.
+static uint32_t aberturaPedidos = 0, aberturaFalhas = 0;
+// 0.7.6: pares da Binance numa tabela de até MAX_PARES símbolos; as telas apontam para posições dela.
+// 0.7.7: a Principal tem até 3 pares (princSlot, em rodízio) e cada gráfico tem o seu (graf[].par). Cada
+// par tem a sua cotação e a sua abertura do dia (0.6.5, antes só da Principal).
 static char     parSim[MAX_PARES][TAM_SIMBOLO] = {SIMBOLO_PADRAO};
-static uint8_t  parTela[1 + N_PERIODOS] = {0};
-struct ParCot { double preco, var24; bool temDado; uint32_t cotacoes; InfoPar info; };
+struct Abertura { double v; uint8_t origem; bool espera, precisa; uint32_t esperaMs, quandoT, tickerT; };
+struct ParCot { double preco, var24; bool temDado, inicialFeita; uint32_t cotacoes; InfoPar info; Abertura ab; };
 static ParCot   parCot[MAX_PARES];
+static uint8_t  nPrinc = 1, princSlot[MAX_PARES] = {0}, princAtivo = 0;
 static uint32_t parSemPar = 0;             // mensagens de um par fora da tabela (descartadas)
-static inline uint8_t slotPrincipal() { return parTela[0]; }
-static inline uint8_t slotGraf(uint8_t g) { return parTela[1 + graf[g].per]; }
+static inline uint8_t slotPrincipal() { return princSlot[princAtivo < nPrinc ? princAtivo : 0]; }
+static inline uint8_t slotGraf(uint8_t g) { return graf[g].par; }
+static inline bool ehPrincipal(uint8_t slot) { for (uint8_t i = 0; i < nPrinc; i++) if (princSlot[i] == slot) return true; return false; }
 static void atualizarInfoPares() { for (uint8_t i = 0; i < MAX_PARES; i++) infoPar(parSim[i], parCot[i].info); }
 
 static void marcarHistorico() {            // todos os gráficos sem histórico (queda, Gráfico religado)
@@ -535,7 +540,8 @@ static void esquecerDnsRede();             // 0.7.6 (seção do DNS)
 // Posições usadas pelas telas que contam: a Principal (sempre: o status e a variação do dia são dela) e os
 // gráficos marcados (com o Gráfico ligado)
 static uint8_t paresEmUso() {
-  uint8_t m = (uint8_t)(1u << slotPrincipal());
+  uint8_t m = 0;
+  for (uint8_t i = 0; i < nPrinc; i++) m |= (uint8_t)(1u << princSlot[i]);
   if (ligaGrafico) for (uint8_t g = 0; g < nGraf; g++) m |= (uint8_t)(1u << slotGraf(g));
   return m;
 }
@@ -769,11 +775,14 @@ static void telaConectando(const char* ssid) {
 static ChavesPrincipal chavesTela;
 
 static void estadoAtual(EstadoPrincipal& e) {
-  const InfoPar& ip = parCot[slotPrincipal()].info;   // 0.7.6
+  const ParCot& pc = parCot[slotPrincipal()];   // 0.7.7: o par da Principal na tela agora
+  const InfoPar& ip = pc.info;
+  const double preco = pc.preco, aberturaDia = pc.ab.v;
+  const bool temDado = pc.temDado;
   e.par = ip.rotulo; e.prefixo = ip.prefixo; e.inicial = ip.inicial; e.casas = casasPreco(preco);
   e.temDado = temDado;
   e.preco = preco;
-  e.variacao = variacao;
+  e.variacao = pc.var24;
   e.rotuloVar = nullptr;
   if (varDia && aberturaDia > 0 && aberturaDiaT && temDado) {   // 0.6.5: só a do dia em curso
     time_t t = time(nullptr);
@@ -816,12 +825,14 @@ static void atualizarPrincipal(bool tudo) {
 
 static void estadoGrafico(EstadoGrafico& g) {
   const Grafico& gr = graf[grafAtivo < nGraf ? grafAtivo : 0];
-  const Periodo& pr = PERIODOS[gr.per];
+  const Periodo pr = PER(gr.per);
   g.velas = gr.v;
   g.n = gr.n;
   g.nMax = pr.n;
   g.intervaloS = pr.seg;
-  g.rotulo = pr.rotulo;
+  static char rot[sizeof pr.rotulo];      // 0.7.7: a tabela está na flash; o rótulo fica numa cópia
+  memcpy(rot, pr.rotulo, sizeof rot);
+  g.rotulo = rot;
   const ParCot& pc = parCot[slotGraf(grafAtivo < nGraf ? grafAtivo : 0)];   // 0.7.6: o par do gráfico
   g.temDado = pc.temDado;
   g.preco = pc.preco;
@@ -851,19 +862,25 @@ static void atualizarGrafico(bool tudo) {
 // 0.6.5: sequência P, G1, G2, G3 (ou P, G1, P, G2, P, G3 com a Principal intercalada); os gráficos
 // sempre do menor período para o maior. Uma duração para a Principal e uma para cada gráfico.
 static void aplicarPasso(uint8_t s) {
-  if (s == PASSO_PRINCIPAL) telaAtiva = T_PRINCIPAL;
+  if (s & PASSO_PRINCIPAL) { telaAtiva = T_PRINCIPAL; princAtivo = s & 0x7F; }   // 0.7.7: qual par da Principal
   else { telaAtiva = T_GRAFICO; grafAtivo = s; }
 }
 
+static uint8_t sequencia(uint8_t* seq) {   // 0.7.7
+  uint8_t pg[MAX_GRAF];
+  for (uint8_t g = 0; g < nGraf; g++) pg[g] = graf[g].par;
+  return seqRodizio(ligaPrincipal, ligaGrafico, nPrinc, princSlot, nGraf, pg, intercalar, seq);
+}
+
 static void rodizio() {
-  uint8_t seq[2 * MAX_GRAF];
-  uint8_t n = seqRodizio(ligaPrincipal, ligaGrafico, nGraf, intercalar, seq);
+  uint8_t seq[MAX_SEQ];
+  uint8_t n = sequencia(seq);
   if (!n) return;
   if (passoRodizio >= n) {                 // recomeça (configuração mudou)
     passoRodizio = 0; aplicarPasso(seq[0]); trocaTelaMs = millis(); redesenhar = true; return;
   }
   uint8_t s = seq[passoRodizio];
-  if (n == 1 || millis() - trocaTelaMs < (s == PASSO_PRINCIPAL ? durPrincipalS : durGraficoS) * 1000UL) return;
+  if (n == 1 || millis() - trocaTelaMs < ((s & PASSO_PRINCIPAL) ? durPrincipalS : durGraficoS) * 1000UL) return;
   passoRodizio = (uint8_t)((passoRodizio + 1) % n);
   aplicarPasso(seq[passoRodizio]);
   trocaTelaMs = millis();
@@ -1007,9 +1024,9 @@ static void atualizarTela() {
   // 0.4.8: depois do logo, a primeira tela só aparece com dados (antes piscava a tela "aguardando")
   static bool primeiraTela = false;
   if (!primeiraTela) {
-    uint8_t seq[2 * MAX_GRAF];              // 0.6.5: a primeira tela é a primeira do rodízio
-    if (seqRodizio(ligaPrincipal, ligaGrafico, nGraf, intercalar, seq)) { passoRodizio = 0; aplicarPasso(seq[0]); }
-    if (!temDado || (telaAtiva == T_GRAFICO && graf[grafAtivo].n == 0)) {
+    uint8_t seq[MAX_SEQ];                  // 0.6.5: a primeira tela é a primeira do rodízio
+    if (sequencia(seq)) { passoRodizio = 0; aplicarPasso(seq[0]); }
+    if (telaAtiva == T_PRINCIPAL ? !parCot[slotPrincipal()].temDado : graf[grafAtivo].n == 0) {
       if (redesenhar) { redesenhar = false; partidaDesenhar(saidaTFT, "Buscando a cotação...", FW_VERSAO); }
       return;
     }
@@ -1265,12 +1282,31 @@ static void confirmar() {
   wsSondaMs = 0;                           // 0.7.3: só uma confirmação responde a sonda (ping não)
 }
 
-static void definirAbertura(double p, uint8_t origem) {   // 0.6.5: abertura do dia em curso
-  aberturaDia = p; aberturaOrigem = origem; aberturaQuandoT = agoraParede();
-  precisaAbertura = false; aberturaEsperaStream = false;
+// 0.7.7: intervalo da sonda que se ajusta. Mercado parado (sonda respondida sem nenhuma cotação desde a
+// anterior): sobe 10 s, até 60 s; cotações com folga: desce 2 s por cotação, até 20 s. O silêncio (30 s
+// sem nenhum quadro; os pings vêm a cada ~20 s) e o prazo da resposta (10 s) não mudam.
+static uint32_t wsSondaIntMs = WS_SONDA_MS, wsUltCotMs = 0;
+static bool     wsCotDesdeSonda = false;
+static void sondaCotacao() {
+  uint32_t ag = millis();
+  if (wsUltCotMs && ag - wsUltCotMs < wsSondaIntMs / 2 && wsSondaIntMs > WS_SONDA_MS)
+    wsSondaIntMs = wsSondaIntMs - WS_SONDA_DESCE_MS > WS_SONDA_MS ? wsSondaIntMs - WS_SONDA_DESCE_MS : WS_SONDA_MS;
+  wsUltCotMs = ag | 1;
+  wsCotDesdeSonda = true;
+}
+static void sondaRespondida() {
+  if (!wsCotDesdeSonda && wsSondaIntMs < WS_SONDA_MAX_MS)
+    wsSondaIntMs = wsSondaIntMs + WS_SONDA_SOBE_MS < WS_SONDA_MAX_MS ? wsSondaIntMs + WS_SONDA_SOBE_MS : WS_SONDA_MAX_MS;
+  wsCotDesdeSonda = false;
+}
+
+static void definirAbertura(uint8_t slot, double p, uint8_t origem) {   // 0.6.5: abertura do dia em curso (0.7.7: por par)
+  Abertura& a = parCot[slot].ab;
+  a.v = p; a.origem = origem; a.quandoT = agoraParede();
+  a.precisa = false; a.espera = false;
   time_t d = aberturaDiaT; struct tm lt; localtime_r(&d, &lt);
   char n[24]; precoBR(p, casasPreco(p), n, sizeof n);
-  const InfoPar& ip = parCot[slotPrincipal()].info;
+  const InfoPar& ip = parCot[slot].info;
   registrar("abertura do dia %02d/%02d (%s): %s%s%s (%s)", lt.tm_mday, lt.tm_mon + 1, ip.rotulo, ip.prefixo, ip.prefixo[0] ? " " : "", n,
             origem == AB_STREAM ? "1ª cotação depois de 00:00" : origem == AB_VELAS ? "das velas carregadas" : "vela de 1 h das 00:00");
 }
@@ -1280,26 +1316,22 @@ static void velasPorPreco(uint8_t slot, uint32_t t, float p) {
   if (!ligaGrafico) return;
   bool mudou = false;
   for (uint8_t g = 0; g < nGraf; g++)
-    if (slotGraf(g) == slot) mudou |= velaPorPreco(graf[g].v, graf[g].n, PERIODOS[graf[g].per].n, PERIODOS[graf[g].per].seg, t, p);
+    if (slotGraf(g) == slot) mudou |= velaPorPreco(graf[g].v, graf[g].n, PER(graf[g].per).n, PER(graf[g].per).seg, t, p);
   if (mudou) velasPeloPreco++;
 }
 
 static void novaCotacao(uint8_t slot, double ultimo, double abertura, uint32_t tE) {
-  ParCot& pc = parCot[slot];               // 0.7.6: cada par tem a sua cotação; a Principal usa a do par dela
+  ParCot& pc = parCot[slot];               // 0.7.6: cada par tem a sua cotação (variação pela abertura, como o BTC Status)
   pc.preco = ultimo; pc.var24 = (ultimo / abertura - 1.0) * 100.0; pc.temDado = true; pc.cotacoes++;
-  bool principal = slot == slotPrincipal();
   if (tE) {
     // 1ª cotação do dia novo, sem buraco desde antes da meia-noite (conferirDia): é a abertura do dia
-    if (principal && aberturaEsperaStream && aberturaDiaT && tE >= aberturaDiaT) definirAbertura(ultimo, AB_STREAM);
-    if (principal) ultimoTickerT = tE;
+    if (pc.ab.espera && aberturaDiaT && tE >= aberturaDiaT) definirAbertura(slot, ultimo, AB_STREAM);
+    pc.ab.tickerT = tE;
     velasPorPreco(slot, tE, (float)ultimo);
   }
+  sondaCotacao();                          // 0.7.7: intervalo da sonda pelo ritmo das cotações
   confirmar();
-  if (principal) {
-    preco = ultimo;
-    variacao = pc.var24;                   // pela abertura, como o miniTicker do BTC Status
-    temDado = true;
-  }
+  temDado = true;
   if (falhasSeguidas) {
     static char dv[24];
     duracao((millis() - falhaDesdeMs) / 1000, dv, sizeof dv);
@@ -1752,7 +1784,7 @@ static bool pedirVelasHttp(const char* caminho, LeitorVelas& L) {
 
 // 0.6.5: um gráfico (posição g) pelo endereço atual; mesmo incompleto, o que chegou vale (em ordem)
 static bool buscarGrafico(uint8_t g, uint32_t agora) {
-  const Periodo& pr = PERIODOS[graf[g].per];
+  const Periodo pr = PER(graf[g].per);
   static LeitorVelas L;                    // estático: não pesa na pilha
   memset(&L, 0, sizeof L);
   L.destino = graf[g].v; L.max = pr.n; L.seg = pr.seg;
@@ -1765,31 +1797,90 @@ static bool buscarGrafico(uint8_t g, uint32_t agora) {
 }
 
 // 0.6.5: abertura do dia pelas velas já carregadas (vela de até 1 h que começa na meia-noite local)
-static bool aberturaPelasVelas() {
+static bool aberturaPelasVelas(uint8_t slot) {
   if (!aberturaDiaT) return false;
   for (uint8_t g = 0; g < nGraf; g++) {
-    if (PERIODOS[graf[g].per].seg > 3600 || graf[g].precisa || slotGraf(g) != slotPrincipal()) continue;
+    if (PER(graf[g].per).seg > 3600 || graf[g].precisa || slotGraf(g) != slot) continue;
     for (uint8_t i = 0; i < graf[g].n; i++)
-      if (graf[g].v[i].t == aberturaDiaT && graf[g].v[i].o > 0) { definirAbertura(graf[g].v[i].o, AB_VELAS); return true; }
+      if (graf[g].v[i].t == aberturaDiaT && graf[g].v[i].o > 0) { definirAbertura(slot, graf[g].v[i].o, AB_VELAS); return true; }
   }
   return false;
 }
 
+// 0.7.7: algum par da Principal precisa buscar a abertura (só com a variação no dia ligada)
+static int8_t aberturaPendente() {
+  if (!varDia) return -1;
+  for (uint8_t i = 0; i < nPrinc; i++) if (parCot[princSlot[i]].ab.precisa) return (int8_t)princSlot[i];
+  return -1;
+}
+// 0.7.7: tenta pelas velas os pares que precisam; devolve true se nenhum ficou precisando
+static bool aberturasPelasVelas() {
+  bool falta = false;
+  for (uint8_t i = 0; i < nPrinc; i++) {
+    Abertura& a = parCot[princSlot[i]].ab;
+    if (a.precisa && !aberturaPelasVelas(princSlot[i])) falta = true;
+  }
+  return !falta;
+}
+// Pede a abertura de um par da Principal (velas carregadas antes; senão, a busca no próximo lote)
+static void pedirAbertura(uint8_t slot) {
+  Abertura& a = parCot[slot].ab;
+  if (!varDia || !aberturaDiaT || a.v > 0 || a.espera) return;
+  if (aberturaPelasVelas(slot)) return;
+  a.precisa = true; histFalhasSeguidas = 0; proximoHistMs = millis();
+}
+
 // 0.6.5: vela de 1 h das 00:00 locais (o "o" dela é a abertura do dia), na conexão do histórico
-static bool buscarAbertura() {
+static bool buscarAbertura(uint8_t slot) {
   static LeitorVelas L;
   static Vela v[1];
   memset(&L, 0, sizeof L);
   L.destino = v; L.max = 1; L.seg = 3600;
   static char caminho[96];
   snprintf_P(caminho, sizeof caminho, PSTR("/api/v3/klines?symbol=%s&interval=1h&startTime=%lu000&limit=1"),
-             parSim[slotPrincipal()], (unsigned long)aberturaDiaT);
+             parSim[slot], (unsigned long)aberturaDiaT);
   aberturaPedidos++;
   loteAbertura = true;
   if (!pedirVelasHttp(caminho, L)) { aberturaFalhas++; return false; }
   if (!L.n || v[0].t != aberturaDiaT || v[0].o <= 0) { aberturaFalhas++; falha("abertura do dia: sem a vela das 00:00"); return false; }
-  definirAbertura(v[0].o, AB_HISTORICO);
+  definirAbertura(slot, v[0].o, AB_HISTORICO);
   return true;
+}
+
+// 0.7.7: cotação inicial de um par (o miniTicker só manda quando o preço muda: um par parado ficava
+// "aguardando" até a 1ª negociação). /api/v3/ticker/24hr com type=MINI: ~300 B, na conexão do histórico.
+// Uma tentativa por par posto em uso; falha não conta (o stream traz o preço quando mudar).
+static int8_t cotacaoInicialPendente() {
+  uint8_t uso = paresEmUso();
+  for (uint8_t i = 0; i < MAX_PARES; i++)
+    if ((uso & (1u << i)) && !parCot[i].temDado && !parCot[i].inicialFeita) return (int8_t)i;
+  return -1;
+}
+struct LeitorTicker { char b[200]; uint16_t n; };
+static bool aoCorpoTicker(const char* p, size_t n, void* ctx) {
+  LeitorTicker& L = *(LeitorTicker*)ctx;
+  size_t k = n < sizeof L.b - 1 - L.n ? n : sizeof L.b - 1 - L.n;   // "openPrice" e "lastPrice" vêm no começo
+  memcpy(L.b + L.n, p, k); L.n += (uint16_t)k; L.b[L.n] = 0;
+  return true;
+}
+static void buscarCotacaoInicial(uint8_t slot) {
+  ParCot& pc = parCot[slot];
+  pc.inicialFeita = true;
+  static LeitorTicker L;
+  L.n = 0; L.b[0] = 0;
+  static char caminho[64];
+  snprintf_P(caminho, sizeof caminho, PSTR("/api/v3/ticker/24hr?symbol=%s&type=MINI"), parSim[slot]);
+  lotePedidosAgora++;
+  uint32_t fs = falhasSeguidas;
+  bool ok = httpGet(hostHistAtual, caminho, aoCorpoTicker, &L, true, "cotação inicial");
+  double c = 0, o = 0;
+  if (ok && campoNumero(L.b, "lastPrice", c) && campoNumero(L.b, "openPrice", o) && c > 0 && o > 0) {
+    if (!pc.temDado) { pc.preco = c; pc.var24 = (c / o - 1.0) * 100.0; pc.temDado = true; temDado = true; }
+    registrar("cotação inicial de %s pelo REST", pc.info.rotulo);
+  } else {
+    falhasSeguidas = fs;                   // não é falha da Binance: o stream traz o preço quando mudar
+    registrar("cotação inicial de %s: sem resposta (espera o stream)", pc.info.rotulo);
+  }
 }
 
 // Gráficos com a mesma vela da Binance de um que já tem velas: copia (sem pedido; ex.: 4 h do 6 h)
@@ -1797,8 +1888,8 @@ static bool buscarAbertura() {
 static void chavesVelas(const char** iv, uint8_t* nv) {
   static char k[MAX_GRAF][8];
   for (uint8_t g = 0; g < nGraf; g++) {
-    snprintf_P(k[g], sizeof k[g], PSTR("%s#%u"), PERIODOS[graf[g].per].intervalo, slotGraf(g));
-    iv[g] = k[g]; nv[g] = PERIODOS[graf[g].per].n;
+    snprintf_P(k[g], sizeof k[g], PSTR("%s#%u"), PER(graf[g].per).intervalo, slotGraf(g));
+    iv[g] = k[g]; nv[g] = PER(graf[g].per).n;
   }
 }
 
@@ -1817,7 +1908,7 @@ static void copiarDasFontes() {
   for (uint8_t g = 0; g < nGraf; g++) if (graf[g].precisa) precisaHistorico = true;
 }
 
-static bool precisaBusca() { return (ligaGrafico && precisaHistorico) || (varDia && precisaAbertura); }
+static bool precisaBusca() { return (ligaGrafico && precisaHistorico) || aberturaPendente() >= 0 || cotacaoInicialPendente() >= 0; }
 
 // 0.6.5: lote: os gráficos sem histórico (um pedido por intervalo; os outros copiam) e, se faltar, a
 // abertura do dia, tudo na mesma conexão. Mesmas regras de servidor e de novas tentativas de antes.
@@ -1856,9 +1947,10 @@ static void buscarHistorico() {
     passo = true;
     ok = buscarGrafico((uint8_t)g, (uint32_t)agora);
     if (ok) copiarDasFontes();
-    if (ok && varDia && precisaAbertura) aberturaPelasVelas();   // a vela das 00:00 pode ter vindo agora
+    if (ok && aberturaPendente() >= 0) aberturasPelasVelas();   // a vela das 00:00 pode ter vindo agora
   }
-  else if (varDia && precisaAbertura && !aberturaPelasVelas()) { passo = true; ok = buscarAbertura(); }
+  else if (aberturaPendente() >= 0 && !aberturasPelasVelas()) { passo = true; ok = buscarAbertura((uint8_t)aberturaPendente()); }
+  else if (cotacaoInicialPendente() >= 0) { passo = true; buscarCotacaoInicial((uint8_t)cotacaoInicialPendente()); }   // 0.7.7
   else if (ligaGrafico) copiarDasFontes();  // 0.6.8: os que faltam só copiam de outro já carregado
   // 0.6.8: só continua se este passo buscou algo. Sem nada a buscar (período tirado antes de ser
   // buscado, ou um novo que só copia), o lote termina aqui; até a 0.6.7 ele "continuava" para
@@ -1942,6 +2034,7 @@ static void aoQuadroWs(uint8_t op, bool fin, const char* d, uint16_t n, bool cor
     }
   } else if (strstr_P(d, PSTR("\"result\""))) {     // resposta à sonda: conexão viva, preço sem mudança
     wsRespostas++;
+    sondaRespondida();                     // 0.7.7
     confirmar();
   } else if (strstr_P(d, PSTR("serverShutdown"))) {
     snprintf_P(wsMotivoQueda, sizeof wsMotivoQueda, PSTR("serverShutdown"));
@@ -2002,10 +2095,13 @@ static bool abrirWs() {
 
 static void falhaServidorWs();
 
-static void quedaWs(const char* motivo) {
+// 0.7.7: motivo na flash (PSTR) ou o próprio wsMotivoQueda (a leitura de flash também lê a RAM)
+static void quedaWs(PGM_P motivoP) {
   uint32_t durS = (millis() - wsDesdeMs) / 1000;
   if (durS > wsMaiorConexaoS) wsMaiorConexaoS = durS;
-  bool pedida = !strcmp_P(motivo, PSTR("buscar o histórico")) || !strcmp_P(motivo, PSTR("buscar a abertura do dia")) ||
+  if (motivoP != wsMotivoQueda) { strncpy_P(wsMotivoQueda, motivoP, sizeof wsMotivoQueda - 1); wsMotivoQueda[sizeof wsMotivoQueda - 1] = 0; }
+  const char* motivo = wsMotivoQueda;
+  bool pedida = !strcmp_P(motivo, PSTR("buscar o histórico")) || !strcmp_P(motivo, PSTR("buscar a abertura do dia")) || !strcmp_P(motivo, PSTR("buscar a cotação inicial")) ||
                 !strcmp_P(motivo, PSTR("troca de período")) || !strcmp_P(motivo, PSTR("troca da CPU")) ||
                 !strcmp_P(motivo, PSTR("telas mudaram")) || !strcmp_P(motivo, PSTR("servidor escolhido")) ||
                 !strcmp_P(motivo, PSTR("voltar ao preferido")) || !strcmp_P(motivo, PSTR("verificar atualizações")) ||
@@ -2014,7 +2110,6 @@ static void quedaWs(const char* motivo) {
   // caiu antes de 60 s (sem ser pedido nosso): conta como falha deste servidor
   if (durS < 60 && !pedida) falhaServidorWs();
   else if (durS >= 60) { wsFalhasServidor = 0; wsTesteVolta = -1; }
-  if (motivo != wsMotivoQueda) snprintf_P(wsMotivoQueda, sizeof wsMotivoQueda, PSTR("%s"), motivo);
   quedaDeBlocoGrande();
   tls.stop();
   wsAberto = false;
@@ -2340,20 +2435,20 @@ __attribute__((noinline)) static void vigiarWs() {   // 0.5.9: fora do loop(), p
     wsTesteVolta = -1;
     registrar("WS: de volta a %s", nomeWs(servidorWs));
   }
-  if (atuPendente) { quedaWs("verificar atualizações"); return; }   // 0.7.2: uma TLS por vez
+  if (atuPendente) { quedaWs(PSTR("verificar atualizações")); return; }   // 0.7.2: uma TLS por vez
   if (precisaBusca() && (ntpOk || time(nullptr) > 1700000000) && (int32_t)(millis() - proximoHistMs) >= 0) {   // histórico pendente: buscar
     // (uma TLS por vez; a reconexão busca antes de abrir)
-    quedaWs(ligaGrafico && precisaHistorico ? "buscar o histórico" : "buscar a abertura do dia");
+    quedaWs(ligaGrafico && precisaHistorico ? PSTR("buscar o histórico") : aberturaPendente() >= 0 ? PSTR("buscar a abertura do dia") : PSTR("buscar a cotação inicial"));
     return;
   }
-  if (!tls.connected()) { quedaWs("conexão fechada"); return; }
+  if (!tls.connected()) { quedaWs(PSTR("conexão fechada")); return; }
   uint32_t agoraMs = millis();
   uint32_t silencio = agoraMs - wsUltimaMsgMs;   // nenhum quadro, nem ping
   uint32_t base = (int32_t)(ultimoOkMs - wsDesdeMs) > 0 ? ultimoOkMs : wsDesdeMs;
   uint32_t semConfirmar = agoraMs - base;        // 0.7.3: sem cotação nem resposta à sonda
-  if (silencio > WS_SILENCIO_MS) { quedaWs("silêncio"); return; }
-  if (wsSondaMs && agoraMs - wsSondaMs > WS_SONDA_PRAZO_MS) { quedaWs("sonda sem resposta"); return; }
-  if (semConfirmar > WS_SONDA_MS && !wsSondaMs) {   // BTC/BRL fica calado sem negociação: sonda
+  if (silencio > WS_SILENCIO_MS) { quedaWs(PSTR("silêncio")); return; }
+  if (wsSondaMs && agoraMs - wsSondaMs > WS_SONDA_PRAZO_MS) { quedaWs(PSTR("sonda sem resposta")); return; }
+  if (semConfirmar > wsSondaIntMs && !wsSondaMs) {   // par calado sem negociação: sonda (0.7.7: intervalo ajustável)
     static char m[48];
     int n = snprintf_P(m, sizeof m, PSTR("{\"method\":\"LIST_SUBSCRIPTIONS\",\"id\":%lu}"), (unsigned long)++wsIdSonda);
     enviarWs(WS_TEXTO, m, n);
@@ -2365,33 +2460,37 @@ __attribute__((noinline)) static void vigiarWs() {   // 0.5.9: fora do loop(), p
 // 0.6.5: virada do dia local. Com o stream aberto e uma cotação de até 30 s antes da meia-noite, a 1ª
 // cotação do dia novo é a abertura; senão (partida, WebSocket fora na virada, ou nenhuma cotação em 60 s)
 // ela é buscada (só com a variação no dia ligada): pelas velas carregadas ou pela vela de 1 h das 00:00.
+// 0.7.7: tudo por par (cada um com a sua última cotação antes da meia-noite); só os da Principal buscam.
 static void conferirDia() {
   time_t t = time(nullptr);
   if (t < 1700000000) return;
   uint32_t d0 = meiaNoiteLocal((uint32_t)t, FUSO_S);
   if (d0 == aberturaDiaT) {
-    if (aberturaEsperaStream && desde(aberturaEsperaMs) > 60000) {
-      aberturaEsperaStream = false;
-      registrar("abertura do dia: sem cotação 60 s depois da meia-noite; buscando");
-      if (varDia && !aberturaPelasVelas()) { precisaAbertura = true; proximoHistMs = millis(); }
+    for (uint8_t i = 0; i < MAX_PARES; i++) {
+      Abertura& a = parCot[i].ab;
+      if (!a.espera || desde(a.esperaMs) <= 60000) continue;
+      a.espera = false;
+      registrar("abertura do dia (%s): sem cotação 60 s depois da meia-noite; buscando", parCot[i].info.rotulo);
+      if (ehPrincipal(i)) pedirAbertura(i);
     }
     return;
   }
-  aberturaDiaT = d0; aberturaDia = 0; aberturaOrigem = AB_NENHUMA; precisaAbertura = false;
-  bool continuo = wsAberto && ultimoTickerT && ultimoTickerT < d0 && d0 - ultimoTickerT <= 30;
-  if (continuo) { aberturaEsperaStream = true; aberturaEsperaMs = millis() | 1; return; }
-  aberturaEsperaStream = false;
-  if (varDia && !aberturaPelasVelas()) { precisaAbertura = true; histFalhasSeguidas = 0; proximoHistMs = millis(); }
+  aberturaDiaT = d0;
+  for (uint8_t i = 0; i < MAX_PARES; i++) {
+    Abertura& a = parCot[i].ab;
+    a.v = 0; a.origem = AB_NENHUMA; a.precisa = false;
+    a.espera = wsAberto && a.tickerT && a.tickerT < d0 && d0 - a.tickerT <= 30;
+    if (a.espera) a.esperaMs = millis() | 1;
+    else if (ehPrincipal(i)) pedirAbertura(i);
+  }
 }
 
 // 0.6.5: liga/desliga a variação no dia; ligada no meio do dia sem a abertura: das velas ou buscada
 static void escolherVarDia(bool vd) {
   if (vd == varDia) return;
   varDia = vd;
-  if (!vd) { precisaAbertura = false; return; }
-  if (aberturaDiaT && aberturaDia <= 0 && !aberturaEsperaStream && !aberturaPelasVelas()) {
-    precisaAbertura = true; histFalhasSeguidas = 0; proximoHistMs = millis();
-  }
+  if (!vd) { for (uint8_t i = 0; i < MAX_PARES; i++) parCot[i].ab.precisa = false; return; }
+  for (uint8_t i = 0; i < nPrinc; i++) pedirAbertura(princSlot[i]);
 }
 
 static void vigiarCotacao() {
@@ -2403,22 +2502,17 @@ static void vigiarCotacao() {
   vigiarWs();
 }
 
-// 0.6.5: gráficos marcados (bits de PERIODOS), em ordem de duração (no máximo MAX_GRAF). Os que já
-// estavam mantêm as velas; os novos copiam de um com a mesma vela da Binance ou buscam o histórico.
-static void montarGraficos(uint8_t mask, bool partida) {
+// 0.6.5: gráficos em ordem de duração (no máximo MAX_GRAF). Os que já estavam mantêm as velas; os novos
+// copiam de um com a mesma vela da Binance ou buscam o histórico. 0.7.7: lista livre (período, par).
+static void montarGraficos(const uint8_t* lPer, const uint8_t* lPar, uint8_t k, bool partida) {
   uint32_t dur[N_PERIODOS];
-  for (uint8_t i = 0; i < N_PERIODOS; i++) dur[i] = (uint32_t)PERIODOS[i].n * PERIODOS[i].seg;
-  uint8_t ord[MAX_GRAF];
-  uint8_t k = ordenarPeriodos(mask, dur, N_PERIODOS, ord);
-  if (!k) { ord[0] = PERIODO_PADRAO; k = 1; }
-  uint8_t antes = graficosMask, marcados = 0;
-  for (uint8_t i = 0; i < k; i++) marcados |= (uint8_t)(1u << ord[i]);
-  // 0.7.6: período desmarcado volta ao par da Principal; um marcado agora começa com ele
-  for (uint8_t i = 0; i < N_PERIODOS; i++)
-    if (!(marcados & (1u << i)) || (!partida && !(antes & (1u << i)))) parTela[1 + i] = parTela[0];
+  for (uint8_t i = 0; i < N_PERIODOS; i++) dur[i] = (uint32_t)PER(i).n * PER(i).seg;
+  uint8_t ix[MAX_GRAF], per[MAX_GRAF], par[MAX_GRAF];
+  if (k > MAX_GRAF) k = MAX_GRAF;
+  ordenarGraficos(lPer, k, dur, ix);
   graficosMask = 0;
-  for (uint8_t i = 0; i < k; i++) graficosMask |= (uint8_t)(1u << ord[i]);
-  uint8_t novos = reordenarGraficos(graf, nGraf, ord, k);
+  for (uint8_t i = 0; i < k; i++) { per[i] = lPer[ix[i]]; par[i] = lPar[ix[i]]; graficosMask |= (uint8_t)(1u << per[i]); }
+  uint8_t novos = reordenarGraficos(graf, nGraf, per, par, k);
   if (grafAtivo >= nGraf) grafAtivo = 0;
   passoRodizio = 0xFF;
   chaveGrafico[0] = 0;
@@ -2433,12 +2527,18 @@ static void montarGraficos(uint8_t mask, bool partida) {
   wsProximaMs = millis();
 }
 
-static void textoGraficos(char* out, size_t n) {   // "1h, 6h, 1d"
+static void textoGraficos(char* out, size_t n) {   // "1d BTC/BRL, 1d ETH/BRL" (0.7.7: com o par)
   out[0] = 0;
   for (uint8_t g = 0; g < nGraf; g++) {
     if (g) strlcat(out, ", ", n);
-    strlcat(out, PERIODOS[graf[g].per].id, n);
+    strlcat(out, PER(graf[g].per).id, n);
+    strlcat(out, " ", n);
+    strlcat(out, parCot[graf[g].par].info.rotulo, n);
   }
+}
+static void textoPrincipal(char* out, size_t n) {  // "BTC/BRL, ETH/BRL" (0.7.7)
+  out[0] = 0;
+  for (uint8_t i = 0; i < nPrinc; i++) { if (i) strlcat(out, ", ", n); strlcat(out, parCot[princSlot[i]].info.rotulo, n); }
 }
 
 // ---------------------------------------------------------------------------
@@ -2479,8 +2579,15 @@ static void juntarConfig(ConfigDados& d) {
   d.dnsIp = dnsDhcp ? DNS_CFG_DHCP : dnsPrincipal == DNS_QUAD9 ? 0 : (uint32_t)dnsPrincipal;
   d.senhaNaoVista = senhaNaoVista;
   for (uint8_t i = 0; i < MAX_PARES; i++) strlcpy(d.pares[i], parSim[i], sizeof d.pares[i]);   // 0.7.6
-  d.parPrincipal = parTela[0];
-  for (uint8_t i = 0; i < N_PERIODOS; i++) d.parPeriodos |= (uint16_t)((parTela[1 + i] & 3) << (2 * i));
+  d.telasV = 1;                            // 0.7.7: Principal com até 3 pares e gráficos livres
+  for (uint8_t i = 0; i < nPrinc; i++) d.princ[i] = (uint8_t)(princSlot[i] + 1);
+  for (uint8_t g = 0; g < MAX_GRAF; g++) d.grafPer[g] = GRAF_VAZIO;
+  for (uint8_t g = 0; g < nGraf; g++) { d.grafPer[g] = graf[g].per; d.grafPar[g] = graf[g].par; }
+  d.parPrincipal = princSlot[0];           // formato da 0.7.6 (quem voltar a ela): 1 par por período
+  for (int8_t g = (int8_t)nGraf - 1; g >= 0; g--) {
+    uint8_t i = graf[g].per;
+    d.parPeriodos = (uint16_t)((d.parPeriodos & ~(3u << (2 * i))) | ((graf[g].par & 3u) << (2 * i)));
+  }
   strlcpy(d.senha, senhaWeb, sizeof d.senha);
   strlcpy(d.ssid, ssidCfg, sizeof d.ssid);
   strlcpy(d.wifiSenha, passCfg, sizeof d.wifiSenha);
@@ -2498,44 +2605,42 @@ static bool senhaValida(const char* s) {
 // IPv4 que pode ser um DNS: não 0.x, não 127.x, nem multicast/reservado/broadcast (224 em diante)
 static bool dnsUtil(const IPAddress& a) { return a[0] != 0 && a[0] != 127 && a[0] < 224; }
 
-// 0.7.6: põe em uso uma tabela de pares e a posição de cada tela. Telas cujo símbolo mudou: a Principal
-// recomeça (cotação e abertura do dia do par novo) e cada gráfico busca o histórico do par novo; o
-// WebSocket é refeito com os pares em uso. Devolve true se algo mudou.
-static bool aplicarPares(const char (*sims)[TAM_SIMBOLO], const uint8_t* idx, bool partida) {
-  char antigo[1 + N_PERIODOS][TAM_SIMBOLO];
-  for (uint8_t t = 0; t < 1 + N_PERIODOS; t++) strlcpy(antigo[t], parSim[parTela[t]], TAM_SIMBOLO);
+// 0.7.7: põe em uso a tabela de pares, os pares da Principal (pS, até 3) e os gráficos (gPer/gPar, até 3).
+// Posição da tabela com outro símbolo: cotação, abertura e velas dela recomeçam. Par novo na Principal:
+// cotação inicial e abertura do dia; gráfico novo ou com outro par: histórico. O WebSocket é refeito
+// quando entra um par no stream ou quando há algo a buscar.
+static void aplicarTelas(const char (*sims)[TAM_SIMBOLO], uint8_t nP, const uint8_t* pS, uint8_t nG, const uint8_t* gPer,
+                         const uint8_t* gPar, bool partida) {
+  char antesP[MAX_PARES][TAM_SIMBOLO]; uint8_t nAntesP = nPrinc;
+  for (uint8_t i = 0; i < nPrinc; i++) memcpy(antesP[i], parSim[princSlot[i]], TAM_SIMBOLO);
+  char antesG[64]; textoGraficos(antesG, sizeof antesG);
   uint8_t usoAntes = paresEmUso();
   char streamAntes[MAX_PARES][TAM_SIMBOLO]; uint8_t nAntes = 0;
-  for (uint8_t i = 0; i < MAX_PARES; i++) if (usoAntes & (1u << i)) strlcpy(streamAntes[nAntes++], parSim[i], TAM_SIMBOLO);
+  for (uint8_t i = 0; i < MAX_PARES; i++) if (usoAntes & (1u << i)) memcpy(streamAntes[nAntes++], parSim[i], TAM_SIMBOLO);
   for (uint8_t i = 0; i < MAX_PARES; i++) {
-    if (strcmp(parSim[i], sims[i])) { parCot[i] = ParCot(); }   // posição com outro símbolo: sem cotação
+    if (!strcmp(parSim[i], sims[i])) continue;
+    parCot[i] = ParCot();                  // posição com outro símbolo: sem cotação nem abertura
+    for (uint8_t g = 0; g < nGraf; g++) if (graf[g].par == i) { graf[g].n = 0; graf[g].precisa = true; precisaHistorico = true; }
     strlcpy(parSim[i], sims[i], TAM_SIMBOLO);
   }
-  memcpy(parTela, idx, sizeof parTela);
   atualizarInfoPares();
-  if (partida) return false;
-  bool mudou = false, buscar = false;
-  if (strcmp(antigo[0], parSim[parTela[0]])) {             // Principal com outro par
-    mudou = true;
-    const ParCot& pc = parCot[parTela[0]];
-    temDado = pc.temDado; preco = pc.preco; variacao = pc.var24;
-    aberturaDia = 0; aberturaOrigem = AB_NENHUMA; aberturaEsperaStream = false; ultimoTickerT = 0;
-    precisaAbertura = varDia && aberturaDiaT;
-    if (precisaAbertura) buscar = true;
-    registrar("Principal: par %s", parCot[parTela[0]].info.rotulo);
+  nPrinc = nP ? nP : 1;
+  memcpy(princSlot, pS, nPrinc);
+  if (princAtivo >= nPrinc) princAtivo = 0;
+  montarGraficos(gPer, gPar, nG, partida);
+  if (partida) return;
+  bool mudouP = nAntesP != nPrinc;
+  for (uint8_t i = 0; i < nPrinc; i++) {
+    bool tinha = false;
+    for (uint8_t k = 0; k < nAntesP; k++) if (!strcmp(antesP[k], parSim[princSlot[i]])) tinha = true;
+    if (!tinha) { mudouP = true; pedirAbertura(princSlot[i]); }
+    if (i < nAntesP && strcmp(antesP[i], parSim[princSlot[i]])) mudouP = true;
   }
-  for (uint8_t g = 0; g < nGraf; g++) {
-    uint8_t t = 1 + graf[g].per;
-    if (!strcmp(antigo[t], parSim[parTela[t]])) continue;
-    mudou = true;
-    graf[g].n = 0; graf[g].precisa = true; precisaHistorico = true; buscar |= ligaGrafico;
-    registrar("gráfico %s: par %s", PERIODOS[graf[g].per].id, parCot[parTela[t]].info.rotulo);
-  }
-  if (buscar) {
-    copiarDasFontes();
-    histFalhasSeguidas = 0; proximoHistMs = millis();
-  }
-  // o stream muda se o conjunto de símbolos em uso mudou
+  char l[64];
+  if (mudouP) { textoPrincipal(l, sizeof l); registrar("Principal: %s", l); }
+  textoGraficos(l, sizeof l);
+  if (strcmp(l, antesG)) registrar("gráficos: %s", l);
+  if (ligaGrafico && precisaHistorico) copiarDasFontes();
   uint8_t uso = paresEmUso(); bool streamMudou = false;
   for (uint8_t i = 0; i < MAX_PARES; i++) {
     if (!(uso & (1u << i))) continue;
@@ -2543,15 +2648,18 @@ static bool aplicarPares(const char (*sims)[TAM_SIMBOLO], const uint8_t* idx, bo
     for (uint8_t k = 0; k < nAntes; k++) if (!strcmp(streamAntes[k], parSim[i])) tinha = true;
     if (!tinha) streamMudou = true;
   }
-  if (mudou) { passoRodizio = 0xFF; chaveGrafico[0] = 0; redesenhar = true; }
+  bool buscar = precisaBusca();
+  if (buscar) { histFalhasSeguidas = 0; proximoHistMs = millis(); }
   if ((streamMudou || buscar) && wsAberto) { snprintf_P(wsMotivoQueda, sizeof wsMotivoQueda, PSTR("troca de par")); quedaWs(wsMotivoQueda); }
   if (streamMudou || buscar) { wsTentativas = 0; wsProximaMs = millis(); }
-  return mudou;
+  passoRodizio = 0xFF; chaveGrafico[0] = 0; redesenhar = true;
 }
 
-// 0.7.6: tabela e posições salvas, conferidas: símbolo inválido = livre; tudo livre = BTCBRL; posição que
-// aponta para uma livre = a 1ª ocupada
-static void paresDaConfig(const ConfigDados& d, char (*sims)[TAM_SIMBOLO], uint8_t* idx) {
+// Tabela, Principal e gráficos salvos, conferidos. Símbolo inválido = livre; tudo livre = BTCBRL; tela
+// que aponta para uma posição livre = a 1ª ocupada. Configuração da 0.7.6 ou anterior (telasV = 0): o
+// par da Principal e um gráfico por período marcado, com o par dele.
+static void telasDaConfig(const ConfigDados& d, char (*sims)[TAM_SIMBOLO], uint8_t& nP, uint8_t* pS, uint8_t& nG,
+                          uint8_t* gPer, uint8_t* gPar) {
   int8_t primeira = -1;
   for (uint8_t i = 0; i < MAX_PARES; i++) {
     char tmp[TAM_SIMBOLO]; memcpy(tmp, d.pares[i], TAM_SIMBOLO); tmp[TAM_SIMBOLO - 1] = 0;
@@ -2559,9 +2667,32 @@ static void paresDaConfig(const ConfigDados& d, char (*sims)[TAM_SIMBOLO], uint8
     else if (primeira < 0) primeira = (int8_t)i;
   }
   if (primeira < 0) { strcpy_P(sims[0], PSTR(SIMBOLO_PADRAO)); primeira = 0; }
-  idx[0] = d.parPrincipal;
-  for (uint8_t i = 0; i < N_PERIODOS; i++) idx[1 + i] = (uint8_t)((d.parPeriodos >> (2 * i)) & 3);
-  for (uint8_t t = 0; t < 1 + N_PERIODOS; t++) if (idx[t] >= MAX_PARES || !sims[idx[t]][0]) idx[t] = (uint8_t)primeira;
+  auto ok = [&](uint8_t p) { return p < MAX_PARES && sims[p][0]; };
+  nP = 0; nG = 0;
+  if (d.telasV == 1) {
+    for (uint8_t i = 0; i < 3; i++) {
+      uint8_t v = d.princ[i];
+      if (!v || !ok(v - 1)) continue;
+      bool rep = false; for (uint8_t k = 0; k < nP; k++) if (pS[k] == v - 1) rep = true;
+      if (!rep) pS[nP++] = v - 1;
+    }
+    for (uint8_t i = 0; i < 3; i++) {
+      if (d.grafPer[i] >= N_PERIODOS || !ok(d.grafPar[i])) continue;
+      bool rep = false; for (uint8_t k = 0; k < nG; k++) if (gPer[k] == d.grafPer[i] && gPar[k] == d.grafPar[i]) rep = true;
+      if (!rep) { gPer[nG] = d.grafPer[i]; gPar[nG] = d.grafPar[i]; nG++; }
+    }
+  } else {
+    pS[nP++] = ok(d.parPrincipal) ? d.parPrincipal : (uint8_t)primeira;
+    uint8_t mask = d.graficos & (uint8_t)((1u << N_PERIODOS) - 1);
+    if (!mask) mask = (uint8_t)(1u << (d.periodo < N_PERIODOS ? d.periodo : PERIODO_PADRAO));
+    for (uint8_t i = 0; i < N_PERIODOS && nG < MAX_GRAF; i++) {
+      if (!(mask & (1u << i))) continue;
+      uint8_t p = (uint8_t)((d.parPeriodos >> (2 * i)) & 3);
+      gPer[nG] = i; gPar[nG] = ok(p) ? p : pS[0]; nG++;
+    }
+  }
+  if (!nP) pS[nP++] = (uint8_t)primeira;
+  if (!nG) { gPer[0] = PERIODO_PADRAO; gPar[0] = pS[0]; nG = 1; }
 }
 
 // 0.5.3: servidores preferidos do WebSocket e do histórico. O preferido é usado primeiro; se falhar, as
@@ -2606,15 +2737,10 @@ static void aplicarConfig(const ConfigDados& d, bool partida) {
   durPrincipalS = d.durPrincipalS >= 1 && d.durPrincipalS <= 3600 ? d.durPrincipalS : p.durPrincipalS;
   durGraficoS = d.durGraficoS >= 1 && d.durGraficoS <= 3600 ? d.durGraficoS : p.durGraficoS;
   passoRodizio = 0xFF;
-  // 0.6.5: gráficos marcados; configuração de versão anterior (graficos = 0): só o período dela
-  uint8_t per = d.periodo < N_PERIODOS ? d.periodo : p.periodo;
-  uint8_t mask = d.graficos & (uint8_t)((1u << N_PERIODOS) - 1);
-  if (!mask) mask = (uint8_t)(1u << per);
-  if (partida || mask != graficosMask) montarGraficos(mask, partida);
-  {                                        // 0.7.6: pares (depois dos gráficos: as posições salvas valem)
-    char sims[MAX_PARES][TAM_SIMBOLO]; uint8_t idx[1 + N_PERIODOS];
-    paresDaConfig(d, sims, idx);
-    aplicarPares(sims, idx, partida);
+  {                                        // 0.7.7: pares, Principal e gráficos
+    char sims[MAX_PARES][TAM_SIMBOLO]; uint8_t nP, pS[MAX_PARES], nG, gPer[MAX_GRAF], gPar[MAX_GRAF];
+    telasDaConfig(d, sims, nP, pS, nG, gPer, gPar);
+    aplicarTelas(sims, nP, pS, nG, gPer, gPar, partida);
   }
   intercalar = (d.opcoes & CFG_OP_INTERCALAR) != 0;
   atuLiga = (d.opcoes & CFG_OP_SEM_VERIFICAR) == 0;   // 0.7.2
@@ -2943,47 +3069,61 @@ static void apiStatus() {
   EnvioJson j;
   uint32_t agora = millis();
   // Cotação
-  const InfoPar& ipr = parCot[slotPrincipal()].info;   // 0.7.6: par da Principal
-  j.texto(PSTR("par"), ipr.rotulo);
-  if (temDado) {                           // sem printf de ponto flutuante (flash e pilha)
-    char p[24]; precoBR(preco, casasPreco(preco), p, sizeof p);
-    long long v = llround(variacao * 100), va = v < 0 ? -v : v;
-    j.fmt(PSTR("cotacao"), PSTR("%s%s%s · %c%lld,%02lld%%"), ipr.prefixo, ipr.prefixo[0] ? " " : "", p,
+  // 0.7.7: "cotacao" e "var_dia" são do 1º par da Principal; cada par em uso numa linha (par_d0..2)
+  const ParCot& p0 = parCot[princSlot[0]];
+  const InfoPar& ipr = p0.info;
+  { char l[64]; textoPrincipal(l, sizeof l); j.texto(PSTR("par"), l); }
+  if (p0.temDado) {                        // sem printf de ponto flutuante (flash e pilha)
+    char p[24]; precoBR(p0.preco, casasPreco(p0.preco), p, sizeof p);
+    long long v = llround(p0.var24 * 100), va = v < 0 ? -v : v;
+    j.fmt(PSTR("cotacao"), PSTR("%s · %s%s%s · %c%lld,%02lld%%"), ipr.rotulo, ipr.prefixo, ipr.prefixo[0] ? " " : "", p,
           v < 0 ? '-' : '+', va / 100, va % 100);
   } else {
     j.textoP(PSTR("cotacao"), PSTR("aguardando"));
   }
-  {                                        // 0.7.6: tabela de pares, posição de cada tela e os em uso
-    j.fmt(PSTR("pares"), PSTR("%s,%s,%s"), parSim[0], parSim[1], parSim[2]);
-    char t[1 + N_PERIODOS + 1];
-    for (uint8_t i = 0; i < 1 + N_PERIODOS; i++) t[i] = (char)('0' + parTela[i]);
-    t[1 + N_PERIODOS] = 0;
-    j.texto(PSTR("pares_idx"), t);         // Principal e os períodos na ordem de PERIODOS
-    uint8_t uso = paresEmUso();
+  time_t tAgora = time(nullptr);
+  auto hoje = [&](const ParCot& pc) {
+    return pc.ab.v > 0 && aberturaDiaT && tAgora > 1700000000 && meiaNoiteLocal((uint32_t)tAgora, FUSO_S) == aberturaDiaT;
+  };
+  {                                        // 0.7.7: telas (a página monta os controles por estes)
+    static char t[48];
+    t[0] = 0;
+    for (uint8_t i = 0; i < nPrinc; i++) { if (i) strlcat(t, ",", sizeof t); strlcat(t, parSim[princSlot[i]], sizeof t); }
+    j.texto(PSTR("princ"), t);
+    t[0] = 0;                              // na ordem da tela; o mesmo período com pares na ordem escolhida
+    for (uint8_t g = 0; g < nGraf; g++) {
+      char x[24]; snprintf_P(x, sizeof x, PSTR("%s%s:%s"), g ? "," : "", PER(graf[g].per).id, parSim[graf[g].par]);
+      strlcat(t, x, sizeof t);
+    }
+    j.texto(PSTR("graf"), t);
+    uint8_t uso = paresEmUso(), n = 0;
     static const char CH[MAX_PARES][7] PROGMEM = {"par_d0", "par_d1", "par_d2"};
     for (uint8_t i = 0; i < MAX_PARES; i++) {
       if (!(uso & (1u << i))) continue;
       const ParCot& pc = parCot[i];
-      char p[24], c[16];
+      char p[24], c[16], dd[24];
       milhar(pc.cotacoes, c, sizeof c);
+      dd[0] = 0;
+      if (pc.temDado && varDia && hoje(pc)) {
+        long long v = llround((pc.preco / pc.ab.v - 1.0) * 10000), va = v < 0 ? -v : v;
+        snprintf_P(dd, sizeof dd, PSTR(" · dia %c%lld,%02lld%%"), v < 0 ? '-' : '+', va / 100, va % 100);
+      }
       if (pc.temDado) {
         precoBR(pc.preco, casasPreco(pc.preco), p, sizeof p);
         long long v = llround(pc.var24 * 100), va = v < 0 ? -v : v;
-        j.fmt(CH[i], PSTR("%s · %s%s%s · %c%lld,%02lld%% · %s cotações"), pc.info.rotulo, pc.info.prefixo,
-              pc.info.prefixo[0] ? " " : "", p, v < 0 ? '-' : '+', va / 100, va % 100, c);
-      } else j.fmt(CH[i], PSTR("%s · aguardando"), pc.info.rotulo);
+        j.fmt(CH[n++], PSTR("%s · %s%s%s · %c%lld,%02lld%%%s · %s cotações"), pc.info.rotulo, pc.info.prefixo,
+              pc.info.prefixo[0] ? " " : "", p, v < 0 ? '-' : '+', va / 100, va % 100, dd, c);
+      } else j.fmt(CH[n++], PSTR("%s · aguardando"), pc.info.rotulo);
     }
   }
-  {                                        // 0.6.5: variação no dia (nos dois modos, quando conhecida)
-    time_t t = time(nullptr);
-    bool hoje = aberturaDia > 0 && aberturaDiaT && t > 1700000000 && meiaNoiteLocal((uint32_t)t, FUSO_S) == aberturaDiaT;
-    if (hoje && temDado) {
-      char a[24]; precoBR(aberturaDia, casasPreco(aberturaDia), a, sizeof a);
-      long long v = llround((preco / aberturaDia - 1.0) * 10000), va = v < 0 ? -v : v;
+  {                                        // 0.6.5: variação no dia (1º par da Principal)
+    if (hoje(p0) && p0.temDado) {
+      char a[24]; precoBR(p0.ab.v, casasPreco(p0.ab.v), a, sizeof a);
+      long long v = llround((p0.preco / p0.ab.v - 1.0) * 10000), va = v < 0 ? -v : v;
       j.fmt(PSTR("var_dia"), PSTR("%c%lld,%02lld%% (abertura %s%s%s às 00:00)"), v < 0 ? '-' : '+', va / 100, va % 100,
             ipr.prefixo, ipr.prefixo[0] ? " " : "", a);
-    } else if (aberturaEsperaStream) j.textoP(PSTR("var_dia"), PSTR("aguardando a 1ª cotação do dia"));
-    else if (varDia && precisaAbertura) j.textoP(PSTR("var_dia"), PSTR("buscando a abertura do dia (a tela mostra a de 24 h)"));
+    } else if (p0.ab.espera) j.textoP(PSTR("var_dia"), PSTR("aguardando a 1ª cotação do dia"));
+    else if (varDia && p0.ab.precisa) j.textoP(PSTR("var_dia"), PSTR("buscando a abertura do dia (a tela mostra a de 24 h)"));
     else if (!varDia) j.textoP(PSTR("var_dia"), PSTR("não buscada (Principal com a variação de 24 h)"));
     else j.textoP(PSTR("var_dia"), PSTR("aguardando a hora certa"));
     j.num(PSTR("var_dia_liga"), varDia);
@@ -3011,6 +3151,7 @@ static void apiStatus() {
     milhar(wsTickers, a, sizeof a); milhar(velasPeloPreco, b, sizeof b); milhar(wsPings, c, sizeof c);
     j.fmt(PSTR("ws_msgs"), PSTR("cotações %s (velas mudadas por elas %s) · pings %s"), a, b, c);
     milhar(wsSondas, a, sizeof a); milhar(wsRespostas, b, sizeof b);
+    j.num(PSTR("ws_sonda_s"), wsSondaIntMs / 1000);   // 0.7.7: intervalo da sonda agora (20 a 60 s)
     j.fmt(PSTR("ws_sondas"), PSTR("enviadas %s · respondidas %s"), a, b);
     uint32_t atualS = wsAberto ? (agora - wsDesdeMs) / 1000 : 0;   // a conexão atual também conta
     duracao(atualS > wsMaiorConexaoS ? atualS : wsMaiorConexaoS, d, sizeof d);
@@ -3024,21 +3165,22 @@ static void apiStatus() {
   if (ligaGrafico) {                       // 0.6.5: "1h 20/20 · 6h 24/24 · 1d 24/24"
     static char v[64]; v[0] = 0;
     for (uint8_t g = 0; g < nGraf; g++) {
-      char x[20]; snprintf_P(x, sizeof x, PSTR("%s%s %u/%u"), g ? " · " : "", PERIODOS[graf[g].per].id, graf[g].n, PERIODOS[graf[g].per].n);
+      char x[20]; snprintf_P(x, sizeof x, PSTR("%s%s %u/%u"), g ? " · " : "", PER(graf[g].per).id, graf[g].n, PER(graf[g].per).n);
       strlcat(v, x, sizeof v);
     }
     j.texto(PSTR("velas"), v);
   } else j.textoP(PSTR("velas"), PSTR("Gráfico desligado: sem velas nem histórico"));
-  { char l[32]; textoGraficos(l, sizeof l); j.texto(PSTR("periodos"), l); }
+  { char l[64]; textoGraficos(l, sizeof l); j.texto(PSTR("periodos"), l); }
   if (lotePedidos || historicoOk) {        // 0.6.5: último lote do histórico
     j.fmt(PSTR("historico_lote"), PSTR("%u gráfico(s) · %u velas · %u pedido(s)%s"), loteGraficos, loteVelas, lotePedidos,
           loteAbertura ? " (com a abertura do dia)" : "");
   }
   if (aberturaDiaT) {                      // 0.6.5: de onde veio a abertura do dia
     time_t dd = aberturaDiaT; struct tm lt; localtime_r(&dd, &lt);
-    char q[20]; q[0] = 0; if (aberturaQuandoT) textoHora(aberturaQuandoT, q, sizeof q);
-    PGM_P o = aberturaOrigem == AB_STREAM ? PSTR("1ª cotação depois de 00:00") : aberturaOrigem == AB_VELAS ? PSTR("velas carregadas")
-            : aberturaOrigem == AB_HISTORICO ? PSTR("vela de 1 h das 00:00") : PSTR("ainda não conhecida");
+    const Abertura& ab0 = parCot[princSlot[0]].ab;   // 0.7.7: do 1º par da Principal
+    char q[20]; q[0] = 0; if (ab0.quandoT) textoHora(ab0.quandoT, q, sizeof q);
+    PGM_P o = ab0.origem == AB_STREAM ? PSTR("1ª cotação depois de 00:00") : ab0.origem == AB_VELAS ? PSTR("velas carregadas")
+            : ab0.origem == AB_HISTORICO ? PSTR("vela de 1 h das 00:00") : PSTR("ainda não conhecida");
     char os[32]; strncpy_P(os, o, sizeof os); os[sizeof os - 1] = 0;
     j.fmt(PSTR("abertura_dia"), PSTR("%02d/%02d · %s%s%s · pedidos %lu, falhas %lu"), lt.tm_mday, lt.tm_mon + 1, os,
           q[0] ? " em " : "", q, (unsigned long)aberturaPedidos, (unsigned long)aberturaFalhas);
@@ -3218,8 +3360,10 @@ static void apiStatus() {
   j.num(PSTR("proxima_max_b"), livre);     // número, para a página /update conferir o arquivo (0.5.3)
   // Tela
   if (protPasso < 0 && telaAtiva == T_GRAFICO)   // 0.6.5: qual gráfico
-    j.fmt(PSTR("tela"), PSTR("Gráfico %s (%u de %u)"), PERIODOS[graf[grafAtivo].per].id, grafAtivo + 1, nGraf);
-  else j.textoP(PSTR("tela"), protPasso >= 0 ? PSTR("proteção de tela (passada de cores)") : PSTR("Principal"));
+    j.fmt(PSTR("tela"), PSTR("Gráfico %s %s (%u de %u)"), PER(graf[grafAtivo].per).id, parCot[graf[grafAtivo].par].info.rotulo,
+          grafAtivo + 1, nGraf);
+  else if (protPasso >= 0) j.textoP(PSTR("tela"), PSTR("proteção de tela (passada de cores)"));
+  else j.fmt(PSTR("tela"), PSTR("Principal %s (%u de %u)"), parCot[slotPrincipal()].info.rotulo, princAtivo + 1, nPrinc);
   j.num(PSTR("brilho"), brilho);
   j.num(PSTR("brilho_ef"), brilhoEfetivo());
   if (protLiga) {
@@ -3315,38 +3459,13 @@ static void apiLog() {
 
 static void apiBrilho() {
   if (!autorizado()) return;
-  long v = server.arg("val").toInt();
+  long v = server.arg(F("val")).toInt();
   if (v < 1 || v > 100) { responder(400, "val: 1 a 100"); return; }
   aplicarBrilho((int)v);
   responder(200, "ok");
 }
 
 // 0.6.5: p = lista de 1 a MAX_GRAF períodos separados por vírgula ("1h,6h,1d"), em qualquer ordem
-static void apiPeriodo() {
-  if (!autorizado()) return;
-  String p = server.arg("p");
-  uint8_t mask = 0;
-  int ini = 0;
-  while (ini <= (int)p.length()) {
-    int fim = p.indexOf(',', ini); if (fim < 0) fim = p.length();
-    String id = p.substring(ini, fim); id.trim();
-    if (id.length()) {
-      uint8_t i = 0;
-      while (i < N_PERIODOS && id != PERIODOS[i].id) i++;
-      if (i == N_PERIODOS) { responder(400, "período desconhecido (1h, 2h, 4h, 6h, 12h, 1d, 3d, 7d)"); return; }
-      mask |= (uint8_t)(1u << i);
-    }
-    ini = fim + 1;
-  }
-  if (!mask) { responder(400, "marque pelo menos 1 período"); return; }
-  if (contarBits(mask) > MAX_GRAF) { responder(400, "no máximo 3 períodos"); return; }
-  if (mask != graficosMask) {
-    montarGraficos(mask, false);
-    char l[32]; textoGraficos(l, sizeof l);
-    registrar("gráficos: %s", l);
-  }
-  responder(200, "ok");
-}
 
 static uint32_t rodizioLogMs = 0;          // 0.6.0: duração mudada, ainda não registrada
 static void registrarRodizio() {
@@ -3360,12 +3479,12 @@ static void apiRodizio() {
   if (!autorizado()) return;
   // principal e grafico: duração (1–3600 s); lp e lg: tela ligada (1) ou desligada (0).
   // Desligar não apaga a duração. Pelo menos uma das duas fica ligada.
-  long a = server.hasArg("principal") ? server.arg("principal").toInt() : durPrincipalS;
-  long b = server.hasArg("grafico") ? server.arg("grafico").toInt() : durGraficoS;
-  bool lp = server.hasArg("lp") ? server.arg("lp") != "0" : ligaPrincipal;
-  bool lg = server.hasArg("lg") ? server.arg("lg") != "0" : ligaGrafico;
-  bool it = server.hasArg("int") ? server.arg("int") != "0" : intercalar;   // 0.6.5
-  bool vd = server.hasArg("vd") ? server.arg("vd") != "0" : varDia;
+  long a = server.hasArg(F("principal")) ? server.arg(F("principal")).toInt() : durPrincipalS;
+  long b = server.hasArg(F("grafico")) ? server.arg(F("grafico")).toInt() : durGraficoS;
+  bool lp = server.hasArg(F("lp")) ? server.arg(F("lp")) != "0" : ligaPrincipal;
+  bool lg = server.hasArg(F("lg")) ? server.arg(F("lg")) != "0" : ligaGrafico;
+  bool it = server.hasArg(F("int")) ? server.arg(F("int")) != "0" : intercalar;   // 0.6.5
+  bool vd = server.hasArg(F("vd")) ? server.arg(F("vd")) != "0" : varDia;
   if (a < 1 || a > 3600 || b < 1 || b > 3600) { responder(400, "principal e grafico: 1 a 3600 s"); return; }
   if (!lp && !lg) { responder(400, "deixe pelo menos uma tela ligada"); return; }
   bool mudouTela = lp != ligaPrincipal || lg != ligaGrafico || it != intercalar;
@@ -3418,7 +3537,7 @@ static void apiPadrao() {
 
 static void apiSenha() {
   if (!autorizado()) return;
-  if (server.hasArg("gerar")) {            // senha aleatória nova: devolvida para a página mostrar
+  if (server.hasArg(F("gerar"))) {            // senha aleatória nova: devolvida para a página mostrar
     // 0.6.9: só vale se for salva. Antes, com a gravação falhando, a senha nova ficava valendo até
     // reiniciar sem ser mostrada a ninguém (a página recebia só o erro): ninguém conseguia entrar.
     char antes[sizeof senhaWeb]; bool naoVistaAntes = senhaNaoVista;
@@ -3439,7 +3558,7 @@ static void apiSenha() {
     memset(antes, 0, sizeof antes);
     return;
   }
-  String n = server.arg("nova"), c = server.arg("confirma");
+  String n = server.arg(F("nova")), c = server.arg(F("confirma"));
   if (n != c) { responder(400, "as duas senhas não conferem"); return; }
   if (!senhaValida(n.c_str())) { responder(400, "senha: 8 a 32 caracteres visíveis, sem espaço"); return; }
   if (!senhaCabeNaTela(n.c_str())) { responder(400, "senha larga demais para aparecer inteira na tela do relógio; use menos caracteres"); return; }
@@ -3484,7 +3603,7 @@ static void apiRedes() {                  // procura redes (~2 s; a cotação es
 
 static void apiWifi() {
   if (!autorizado()) return;
-  String ss = server.arg("ssid"), sp = server.arg("senha");
+  String ss = server.arg(F("ssid")), sp = server.arg(F("senha"));
   if (wifiTestando) { responder(409, "já há uma troca de rede em teste (até 25 s)"); return; }   // 0.6.9: antes de esquecer também
   if (!ss.length()) {                      // esquecer a rede configurada
     ssidCfg[0] = passCfg[0] = 0;
@@ -3514,14 +3633,14 @@ static void apiWifi() {
 
 static void apiProtecao() {
   if (!autorizado()) return;
-  if (server.hasArg("testar")) {
+  if (server.hasArg(F("testar"))) {
     if (protPasso < 0) iniciarProtecao();
     responder(200, "passada iniciada");
     return;
   }
-  long m = server.hasArg("min") ? server.arg("min").toInt() : protMin;
+  long m = server.hasArg(F("min")) ? server.arg(F("min")).toInt() : protMin;
   if (m < 1 || m > 1440) { responder(400, "min: 1 a 1440"); return; }
-  protLiga = server.hasArg("liga") ? server.arg("liga") != "0" : protLiga;
+  protLiga = server.hasArg(F("liga")) ? server.arg(F("liga")) != "0" : protLiga;
   protMin = (uint16_t)m;
   agendarProtecao();
   registrar("proteção de tela: %s, a cada %ld min", protLiga ? "ligada" : "desligada", m);
@@ -3542,7 +3661,7 @@ static void apiInstalar() {                // 0.7.4: POST
 
 static void apiAtualizacao() {
   if (!autorizado()) return;
-  if (server.hasArg("verificar")) {
+  if (server.hasArg(F("verificar"))) {
     if (atuPendente || atuVerificando) { responder(200, "verificação já em andamento"); return; }
     if (WiFi.status() != WL_CONNECTED || modoAP) { responder(409, "sem Wi-Fi: não dá para verificar agora"); return; }
     atuPendente = atuManual = true; atuSorteioMs = 0;
@@ -3550,16 +3669,16 @@ static void apiAtualizacao() {
     responder(200, "verificando…");
     return;
   }
-  if (server.hasArg("liga")) {
-    atuLiga = server.arg("liga") != "0";
+  if (server.hasArg(F("liga"))) {
+    atuLiga = server.arg(F("liga")) != "0";
     registrar("atualização: verificação diária %s", atuLiga ? "ligada" : "DESLIGADA");
   }
-  if (server.hasArg("auto")) {
-    atuAuto = server.arg("auto") != "0";
+  if (server.hasArg(F("auto"))) {
+    atuAuto = server.arg(F("auto")) != "0";
     registrar("atualização: automática %s", atuAuto ? "ligada (versão nova instalada entre 02:00 e 05:00)" : "desligada");
   }
-  if (server.hasArg("canal")) {
-    bool t = server.arg("canal") == "teste";
+  if (server.hasArg(F("canal"))) {
+    bool t = server.arg(F("canal")) == "teste";
     if (t != atuTeste) {
       atuTeste = t; atuEstado = AT_NUNCA; atuErro[0] = 0;
       registrar("atualização: canal %s", t ? "de teste" : "estável");
@@ -3576,7 +3695,7 @@ static void apiAtualizacao() {
 // Zera os máximos e reconecta o WebSocket para medir o handshake na frequência nova.
 static void apiCpu() {
   if (!autorizado()) return;
-  long m = server.arg("mhz").toInt();
+  long m = server.arg(F("mhz")).toInt();
   if (m != 80 && m != 160) { responder(400, "mhz: 80 ou 160"); return; }
   cpuMhz = (uint8_t)m;
   preloop_update_frequency();
@@ -3593,42 +3712,111 @@ static void apiCpu() {
 // 0.5.3: servidores preferidos (vale na hora; continua depois de reiniciar só se salvar)
 static void apiServidores() {
   if (!autorizado()) return;
-  long w = server.hasArg("ws") ? server.arg("ws").toInt() : wsPref;
-  long h = server.hasArg("hist") ? server.arg("hist").toInt() : histPref;
+  long w = server.hasArg(F("ws")) ? server.arg(F("ws")).toInt() : wsPref;
+  long h = server.hasArg(F("hist")) ? server.arg(F("hist")).toInt() : histPref;
   if (w < 0 || w >= (long)N_WS || h < 0 || h >= (long)N_HIST) { responder(400, "servidor inválido"); return; }
   escolherServidores((uint8_t)w, (uint8_t)h, false);
   redesenhar = true;
   responder(200, "ok");
 }
 
-// 0.7.6: par de uma tela. tela=p (Principal) ou o id do período (1h, 2h, ... 7d; marcado); s=símbolo da
-// Binance (ex.: XRPBRL). A página confere antes na própria Binance (exchangeInfo, pelo navegador); aqui só
-// o formato e o limite de MAX_PARES pares diferentes nas telas em uso.
-static void apiPar() {
+// 0.7.7: telas. Cada rota leva a lista inteira (a página manda o estado de uma vez):
+//   /api/principal?pares=BTCBRL,ETHBRL           (1 a 3, sem repetir)
+//   /api/graficos?g=1d:BTCBRL,1d:ETHBRL,7d:XRPBRL (1 a 3; o mesmo período com o mesmo par é recusado)
+// A página confere os símbolos na Binance antes (exchangeInfo, pelo navegador); aqui, o formato e o limite
+// de MAX_PARES pares diferentes somando a Principal e os gráficos.
+// Monta a tabela nova: símbolos que continuam ficam na mesma posição (cotação e velas preservadas); os
+// novos ocupam posições que saíram de uso. false = mais de MAX_PARES diferentes.
+static bool novaTabela(const char (*p)[TAM_SIMBOLO], uint8_t nP, const char (*g)[TAM_SIMBOLO], uint8_t nG,
+                       char (*sims)[TAM_SIMBOLO], uint8_t* pS, uint8_t* gS) {
+  const char* quer[2 * MAX_PARES]; uint8_t nq = 0;
+  for (uint8_t i = 0; i < nP + nG; i++) {
+    const char* x = i < nP ? p[i] : g[i - nP];
+    bool rep = false; for (uint8_t k = 0; k < nq; k++) if (!strcmp(quer[k], x)) rep = true;
+    if (!rep) quer[nq++] = x;
+  }
+  if (nq > MAX_PARES) return false;
+  bool fica[MAX_PARES] = {false};
+  for (uint8_t i = 0; i < MAX_PARES; i++) {
+    memcpy(sims[i], parSim[i], TAM_SIMBOLO);
+    for (uint8_t k = 0; k < nq; k++) if (!strcmp(parSim[i], quer[k])) fica[i] = true;
+  }
+  for (uint8_t k = 0; k < nq; k++) {
+    bool tem = false; for (uint8_t i = 0; i < MAX_PARES; i++) if (fica[i] && !strcmp(sims[i], quer[k])) tem = true;
+    if (tem) continue;
+    for (uint8_t i = 0; i < MAX_PARES; i++) if (!fica[i]) { strlcpy(sims[i], quer[k], TAM_SIMBOLO); fica[i] = true; break; }
+  }
+  auto pos = [&](const char* x) { for (uint8_t i = 0; i < MAX_PARES; i++) if (!strcmp(sims[i], x)) return i; return (uint8_t)0; };
+  for (uint8_t i = 0; i < nP; i++) pS[i] = pos(p[i]);
+  for (uint8_t i = 0; i < nG; i++) gS[i] = pos(g[i]);
+  return true;
+}
+
+// Lê "a,b,c" (até max itens) com um tratador por item; false = erro já respondido
+template <typename F> static bool lerLista(const String& v, uint8_t max, uint8_t& n, F item) {
+  n = 0;
+  int ini = 0;
+  while (ini <= (int)v.length()) {
+    int fim = v.indexOf(',', ini); if (fim < 0) fim = v.length();
+    String x = v.substring(ini, fim); x.trim();
+    if (x.length()) {
+      if (n >= max) { responder(400, "no máximo 3 itens"); return false; }
+      if (!item(x, n)) return false;
+      n++;
+    }
+    ini = fim + 1;
+  }
+  if (!n) { responder(400, "escolha pelo menos 1"); return false; }
+  return true;
+}
+
+static bool lerSimbolo(const String& x, char* sim) {
+  if (x.length() >= TAM_SIMBOLO || !normalizarSimbolo(x.c_str(), sim)) { responder(400, "símbolo inválido (ex.: XRPBRL)"); return false; }
+  return true;
+}
+
+static void apiPrincipal() {
   if (!autorizado()) return;
-  String t = server.arg("tela"), v = server.arg("s");
-  t.trim(); v.trim();
-  char sim[TAM_SIMBOLO];
-  if (v.length() >= TAM_SIMBOLO || !normalizarSimbolo(v.c_str(), sim)) { responder(400, "símbolo inválido (ex.: XRPBRL)"); return; }
-  uint8_t tela = 0;
-  if (t != F("p")) {
-    uint8_t i = 0;
-    while (i < N_PERIODOS && t != PERIODOS[i].id) i++;
-    if (i == N_PERIODOS) { responder(400, "tela desconhecida (p, 1h, 2h, 4h, 6h, 12h, 1d, 3d, 7d)"); return; }
-    if (!(graficosMask & (1u << i))) { responder(409, "marque o período antes de escolher o par dele"); return; }
-    tela = 1 + i;
+  char p[MAX_PARES][TAM_SIMBOLO]; uint8_t nP;
+  bool ok = lerLista(server.arg(F("pares")), MAX_PARES, nP, [&](const String& x, uint8_t i) {
+    if (!lerSimbolo(x, p[i])) return false;
+    for (uint8_t k = 0; k < i; k++) if (!strcmp(p[k], p[i])) { responder(409, "par repetido na Principal"); return false; }
+    return true;
+  });
+  if (!ok) return;
+  char g[MAX_GRAF][TAM_SIMBOLO]; uint8_t gPer[MAX_GRAF], gS[MAX_GRAF], pS[MAX_PARES];
+  for (uint8_t k = 0; k < nGraf; k++) { memcpy(g[k], parSim[graf[k].par], TAM_SIMBOLO); gPer[k] = graf[k].per; }
+  char sims[MAX_PARES][TAM_SIMBOLO];
+  if (!novaTabela(p, nP, g, nGraf, sims, pS, gS)) {
+    responder(409, "no máximo 3 pares diferentes ao mesmo tempo (somando a Principal e os gráficos)"); return;
   }
-  if (!strcmp(parSim[parTela[tela]], sim)) { responder(200, "ok"); return; }
-  char sims[MAX_PARES][TAM_SIMBOLO]; uint8_t idx[1 + N_PERIODOS]; bool usada[1 + N_PERIODOS];
-  memcpy(sims, parSim, sizeof sims); memcpy(idx, parTela, sizeof idx);
-  usada[0] = true;                          // os períodos marcados contam mesmo com o Gráfico desligado
-  for (uint8_t i = 0; i < N_PERIODOS; i++) usada[1 + i] = (graficosMask & (1u << i)) != 0;
-  if (!atribuirPar(sims, idx, usada, 1 + N_PERIODOS, tela, sim)) {
-    responder(409, "no máximo 3 pares diferentes ao mesmo tempo (entre a Principal e os gráficos)"); return;
+  aplicarTelas(sims, nP, pS, nGraf, gPer, gS, false);
+  responder(200, "ok");
+}
+
+static void apiGraficos() {
+  if (!autorizado()) return;
+  char g[MAX_GRAF][TAM_SIMBOLO]; uint8_t gPer[MAX_GRAF], nG;
+  bool ok = lerLista(server.arg(F("g")), MAX_GRAF, nG, [&](const String& x, uint8_t i) {
+    int c = x.indexOf(':');
+    String id = c > 0 ? x.substring(0, c) : String();
+    uint8_t per = 0;
+    while (per < N_PERIODOS && id != PER(per).id) per++;
+    if (per == N_PERIODOS) { responder(400, "período desconhecido (1h, 2h, 4h, 6h, 12h, 1d, 3d, 7d)"); return false; }
+    if (!lerSimbolo(x.substring(c + 1), g[i])) return false;
+    gPer[i] = per;
+    for (uint8_t k = 0; k < i; k++)
+      if (gPer[k] == per && !strcmp(g[k], g[i])) { responder(409, "gráfico repetido (mesmo período e mesmo par)"); return false; }
+    return true;
+  });
+  if (!ok) return;
+  char p[MAX_PARES][TAM_SIMBOLO]; uint8_t pS[MAX_PARES], gS[MAX_GRAF];
+  for (uint8_t k = 0; k < nPrinc; k++) memcpy(p[k], parSim[princSlot[k]], TAM_SIMBOLO);
+  char sims[MAX_PARES][TAM_SIMBOLO];
+  if (!novaTabela(p, nPrinc, g, nG, sims, pS, gS)) {
+    responder(409, "no máximo 3 pares diferentes ao mesmo tempo (somando a Principal e os gráficos)"); return;
   }
-  // telas fora de uso apontam para o par da Principal (não seguram uma posição da tabela)
-  for (uint8_t i = 0; i < 1 + N_PERIODOS; i++) if (!usada[i]) idx[i] = idx[0];
-  aplicarPares(sims, idx, false);
+  aplicarTelas(sims, nPrinc, pS, nG, gPer, gS, false);
   responder(200, "ok");
 }
 
@@ -3637,7 +3825,7 @@ static void apiPar() {
 // 0.7.6: ip=dhcp = o DNS do DHCP da rede (acompanha a rede em que o relógio estiver).
 static void apiDns() {
   if (!autorizado()) return;
-  String v = server.arg("ip"); v.trim();
+  String v = server.arg(F("ip")); v.trim();
   IPAddress novo = DNS_QUAD9;
   bool dh = v == F("dhcp");
   if (dh) {
@@ -3739,38 +3927,38 @@ static void apiReiniciar() {
 
 static void apiZerar();
 static void iniciarWeb() {
-  server.on("/", HTTP_GET, []() {
+  server.on(F("/"), HTTP_GET, []() {
     if (!autorizado()) return;
     server.sendHeader(F("Cache-Control"), F("no-store"));
     server.sendHeader(F("Content-Encoding"), F("gzip"));
     server.send_P(200, "text/html; charset=utf-8", (PGM_P)PAGINA_GZ, sizeof PAGINA_GZ);
   });
-  server.on("/api/status", HTTP_GET, apiStatus);
-  server.on("/api/log", HTTP_GET, apiLog);
-  server.on("/api/brilho", HTTP_GET, apiBrilho);
-  server.on("/api/periodo", HTTP_GET, apiPeriodo);
-  server.on("/api/rodizio", HTTP_GET, apiRodizio);
-  server.on("/api/reiniciar", HTTP_POST, apiReiniciar);
-  server.on("/api/salvar", HTTP_POST, apiSalvar);
-  server.on("/api/padrao", HTTP_POST, apiPadrao);
-  server.on("/api/senha", HTTP_POST, apiSenha);
-  server.on("/api/redes", HTTP_GET, apiRedes);
-  server.on("/api/wifi", HTTP_POST, apiWifi);
-  server.on("/api/protecao", HTTP_GET, apiProtecao);
-  server.on("/api/atualizacao", HTTP_GET, apiAtualizacao);   // 0.7.2
-  server.on("/api/instalar", HTTP_POST, apiInstalar);         // 0.7.4
-  server.on("/api/cpu", HTTP_GET, apiCpu);
-  server.on("/api/zerar", HTTP_POST, apiZerar);
-  server.on("/api/servidores", HTTP_GET, apiServidores);
-  server.on("/api/dns", HTTP_GET, apiDns);
-  server.on("/api/par", HTTP_GET, apiPar);           // 0.7.6
-  server.on("/update", HTTP_GET, []() {    // antes do ota.setup: vale esta página (com confirmação)
+  server.on(F("/api/status"), HTTP_GET, apiStatus);
+  server.on(F("/api/log"), HTTP_GET, apiLog);
+  server.on(F("/api/brilho"), HTTP_GET, apiBrilho);
+  server.on(F("/api/principal"), HTTP_GET, apiPrincipal);   // 0.7.7 (no lugar de /api/periodo e /api/par)
+  server.on(F("/api/graficos"), HTTP_GET, apiGraficos);
+  server.on(F("/api/rodizio"), HTTP_GET, apiRodizio);
+  server.on(F("/api/reiniciar"), HTTP_POST, apiReiniciar);
+  server.on(F("/api/salvar"), HTTP_POST, apiSalvar);
+  server.on(F("/api/padrao"), HTTP_POST, apiPadrao);
+  server.on(F("/api/senha"), HTTP_POST, apiSenha);
+  server.on(F("/api/redes"), HTTP_GET, apiRedes);
+  server.on(F("/api/wifi"), HTTP_POST, apiWifi);
+  server.on(F("/api/protecao"), HTTP_GET, apiProtecao);
+  server.on(F("/api/atualizacao"), HTTP_GET, apiAtualizacao);   // 0.7.2
+  server.on(F("/api/instalar"), HTTP_POST, apiInstalar);         // 0.7.4
+  server.on(F("/api/cpu"), HTTP_GET, apiCpu);
+  server.on(F("/api/zerar"), HTTP_POST, apiZerar);
+  server.on(F("/api/servidores"), HTTP_GET, apiServidores);
+  server.on(F("/api/dns"), HTTP_GET, apiDns);
+  server.on(F("/update"), HTTP_GET, []() {    // antes do ota.setup: vale esta página (com confirmação)
     if (!autorizado(true)) return;
     server.sendHeader(F("Cache-Control"), F("no-store"));
     server.sendHeader(F("Content-Encoding"), F("gzip"));
     server.send_P(200, "text/html; charset=utf-8", (PGM_P)PAGINA_OTA_GZ, sizeof PAGINA_OTA_GZ);
   });
-  server.on("/update", HTTP_POST, otaFim, otaDados);   // 0.6.9: OTA própria (ver otaDados)
+  server.on(F("/update"), HTTP_POST, otaFim, otaDados);   // 0.6.9: OTA própria (ver otaDados)
   server.collectHeaders("Origin", "Sec-Fetch-Site");    // 0.6.9: origemOk()
   server.onNotFound([]() { responder(404, "não encontrado"); });
   server.begin();
@@ -4132,27 +4320,27 @@ static void setupSeguro() {
   telaSeguro();
   gerarSenhaSeFaltar();
   iniciarWifi();
-  server.on("/", HTTP_GET, []() {
+  server.on(F("/"), HTTP_GET, []() {
     if (!autorizado(true)) return;
     server.sendHeader(F("Cache-Control"), F("no-store"));
     server.send_P(200, "text/html; charset=utf-8", PAGINA_SEGURA);
   });
-  server.on("/api/status", HTTP_GET, []() {   // o que a página /update usa
+  server.on(F("/api/status"), HTTP_GET, []() {   // o que a página /update usa
     if (!autorizado(true)) return;
     uint32_t livre = ESP.getFreeSketchSpace();
     snprintf_P(trabalho, sizeof trabalho, PSTR("{\"versao\":\"" FW_NOME " " FW_VERSAO " (modo seguro)\",\"sketch\":\"%u B\","
                "\"proxima_max\":\"%lu B\",\"proxima_max_b\":%lu}"), ESP.getSketchSize(), (unsigned long)livre, (unsigned long)livre);
     server.send(200, F("application/json"), trabalho);
   });
-  server.on("/api/log", HTTP_GET, apiLog);
-  server.on("/api/reiniciar", HTTP_POST, apiReiniciar);
-  server.on("/update", HTTP_GET, []() {
+  server.on(F("/api/log"), HTTP_GET, apiLog);
+  server.on(F("/api/reiniciar"), HTTP_POST, apiReiniciar);
+  server.on(F("/update"), HTTP_GET, []() {
     if (!autorizado(true)) return;
     server.sendHeader(F("Cache-Control"), F("no-store"));
     server.sendHeader(F("Content-Encoding"), F("gzip"));
     server.send_P(200, "text/html; charset=utf-8", (PGM_P)PAGINA_OTA_GZ, sizeof PAGINA_OTA_GZ);
   });
-  server.on("/update", HTTP_POST, otaFim, otaDados);
+  server.on(F("/update"), HTTP_POST, otaFim, otaDados);
   server.collectHeaders("Origin", "Sec-Fetch-Site");
   server.onNotFound([]() { responder(404, "não encontrado (modo seguro)"); });
   server.begin();

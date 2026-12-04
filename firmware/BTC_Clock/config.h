@@ -50,6 +50,13 @@ struct ConfigDados {
   char     pares[3][16];
   uint8_t  parPrincipal;
   uint16_t parPeriodos;
+  // 0.7.7: até 3 pares na Principal (posição + 1; 0 = vazio) e até 3 gráficos livres (período + par).
+  // telasV = 1: estes campos valem; 0 (configuração da 0.7.6 ou anterior): vale o formato antigo acima, que
+  // continua gravado (o 1º par da Principal e um par por período) para quem voltar a uma versão anterior.
+  uint8_t  telasV;
+  uint8_t  princ[3];
+  uint8_t  grafPer[3];
+  uint8_t  grafPar[3];
 };                                  // (os campos novos ocupam bytes que eram reserva, zerados: configs antigas valem)
 
 #define CFG_OP_VAR_DIA     1      // 0.6.5: Principal com a variação no dia (desde 00:00 local)

@@ -94,26 +94,51 @@ static uint16_t loteVelas = 0; static bool loteAbertura = false;
 static uint32_t historicoOk = 0, historicoFalha = 0, historicoMs = 0, historicoMsMax = 0, proximoHistMs = 0;
 static char historicoQuando[20];
 enum : uint8_t { AB_NENHUMA, AB_STREAM, AB_VELAS, AB_HISTORICO };
-static double aberturaDia = 0; static uint32_t aberturaDiaT = 0; static uint8_t aberturaOrigem = 0;
-static bool aberturaEsperaStream = false, precisaAbertura = false;
-static uint32_t aberturaPedidos = 0, aberturaFalhas = 0, aberturaQuandoT = 0;
+static uint32_t aberturaDiaT = 0, aberturaPedidos = 0, aberturaFalhas = 0;
+// 0.7.7: cotação inicial pelo REST (httpGet simulado: corpo do ticker MINI)
+#define PROGMEM
+#define memcpy_P memcpy
+static bool temDado = false;
+static uint32_t falhasSeguidas = 0;
+static int pedidosTicker = 0; static bool tickerFalha = false;
+typedef bool (*AoCorpo)(const char* p, size_t n, void* ctx);
+static bool httpGet(const char* host, const char* caminho, AoCorpo aoCorpo, void* ctx, bool, const char*) {
+  pedidosTicker++; pedidos++;
+  if (tickerFalha) { falhasSeguidas++; return false; }
+  tls.aberta = true;
+  const char* c = "{\"symbol\":\"XRPBRL\",\"openPrice\":\"12.00000000\",\"highPrice\":\"13\",\"lastPrice\":\"12.34500000\"}";
+  return aoCorpo(c, strlen(c), ctx);
+}
+static bool campoNumero(const char* js, const char* nome, double& v) {
+  char k[24]; snprintf(k, sizeof k, "\"%s\":\"", nome);
+  const char* p = strstr(js, k); if (!p) return false;
+  v = atof(p + strlen(k)); return true;
+}
 #include "_lote.h"
+#define aberturaDia          parCot[0].ab.v
+#define aberturaOrigem       parCot[0].ab.origem
+#define aberturaEsperaStream parCot[0].ab.espera
+#define precisaAbertura      parCot[0].ab.precisa
 
 static int falhas = 0;
 #define CONFERE(c) do { if (!(c)) { printf("FALHOU linha %d: %s\n", __LINE__, #c); falhas++; } } while (0)
 
 // períodos (posição em PERIODOS): 0 = 4h (15m), 1 = 6h (15m), 2 = 1d (1h), 6 = 2h (5m)
 static void montar(std::vector<uint8_t> pers) {
-  uint32_t dur[N_PERIODOS]; for (uint8_t i = 0; i < N_PERIODOS; i++) dur[i] = PERIODOS[i].n * PERIODOS[i].seg;
-  uint8_t m = 0; for (auto p : pers) m |= 1 << p;
-  uint8_t ord[3]; uint8_t k = ordenarPeriodos(m, dur, N_PERIODOS, ord);
+  uint32_t dur[N_PERIODOS]; for (uint8_t i = 0; i < N_PERIODOS; i++) dur[i] = PER(i).n * PER(i).seg;
+  uint8_t l[3], par[3] = {0, 0, 0}, ix[3], ord[3]; uint8_t k = 0;   // 0.7.7: lista (período, par), todos do par 0
+  for (auto p : pers) l[k++] = p;
+  ordenarGraficos(l, k, dur, ix);
+  for (uint8_t i = 0; i < k; i++) ord[i] = l[ix[i]];
   memset(graf, 0, sizeof graf); nGraf = 0;
-  reordenarGraficos(graf, nGraf, ord, k);
+  reordenarGraficos(graf, nGraf, ord, par, k);
   precisaHistorico = true;
 }
 static void zerar() {
   logs.clear(); pedidos = 0; tls = Tls(); memset(falharEm, 0, sizeof falharEm); memset(niveis, 0, sizeof niveis);
   histPrimarioFalhouMs = 0; histPref = 0; histReserva = 1; loteAtivo = false; varDia = false; precisaAbertura = false;
+  for (auto& p : parCot) p = ParCot();
+  parCot[0].temDado = true;                // 0.7.7: sem a cotação inicial nestes testes (tem o próprio, no fim)
   ligaGrafico = true; aberturaDia = 0; aberturaDiaT = 0; historicoOk = historicoFalha = 0; histFalhasSeguidas = 0;
 }
 // roda o loop: um passo por volta, como o vigiarWs; devolve quantas voltas
@@ -196,18 +221,44 @@ int main() {
   // dizia "continua" para sempre (o WebSocket nunca abria).
   zerar(); montar({1, 2, 7}); rodar(2);
   CONFERE(loteAtivo && tls.aberta && graf[2].precisa);
-  { uint32_t dur[N_PERIODOS]; for (uint8_t i = 0; i < N_PERIODOS; i++) dur[i] = PERIODOS[i].n * PERIODOS[i].seg;
-    uint8_t ord[3]; uint8_t k = ordenarPeriodos((1 << 1) | (1 << 2), dur, N_PERIODOS, ord); reordenarGraficos(graf, nGraf, ord, k); }
+  { const uint8_t ord[2] = {1, 2}, par[2] = {0, 0}; reordenarGraficos(graf, nGraf, ord, par, 2); }   // 6h, 1d
   int p0 = pedidos; v = rodar();
   CONFERE(v <= 2 && !loteAtivo && !precisaHistorico && !tls.aberta && pedidos == p0 && historicoOk == 1);
   CONFERE(graf[0].n == 24 && graf[1].n == 24);
 
   // 10) período novo que só copia de outro já carregado (4 h com o 6 h): sem pedido, lote termina
   zerar(); montar({1}); rodar();
-  { uint32_t dur[N_PERIODOS]; for (uint8_t i = 0; i < N_PERIODOS; i++) dur[i] = PERIODOS[i].n * PERIODOS[i].seg;
-    uint8_t ord[3]; uint8_t k = ordenarPeriodos((1 << 0) | (1 << 1), dur, N_PERIODOS, ord); reordenarGraficos(graf, nGraf, ord, k); }
+  { const uint8_t ord[2] = {0, 1}, par[2] = {0, 0}; reordenarGraficos(graf, nGraf, ord, par, 2); }   // 4h, 6h
   precisaHistorico = true; p0 = pedidos; v = rodar();
   CONFERE(v <= 2 && !loteAtivo && !precisaHistorico && pedidos == p0 && graf[0].n == 16 && !graf[0].precisa);
+
+  // 0.7.7: 1 dia de dois pares: cada um busca o seu (sem copiar de outro par); 4 h e 6 h de pares diferentes também
+  zerar(); strcpy(parSim[1], "ETHBRL"); atualizarInfoPares(); parCot[1].temDado = true;
+  memset(graf, 0, sizeof graf); nGraf = 0;
+  { const uint8_t ord[3] = {0, 1, 2}, par[3] = {1, 0, 1}; reordenarGraficos(graf, nGraf, ord, par, 3); }   // 4h ETH, 6h BTC, 1d ETH
+  precisaHistorico = true;
+  int vp = rodar();
+  CONFERE(vp == 3 && pedidos == 1 + 2 + 2 && graf[0].n == 16 && graf[1].n == 24 && graf[2].n == 24);
+  zerar(); strcpy(parSim[1], "ETHBRL"); atualizarInfoPares(); parCot[1].temDado = true;
+  memset(graf, 0, sizeof graf); nGraf = 0;
+  { const uint8_t ord[2] = {0, 1}, par[2] = {0, 0}; reordenarGraficos(graf, nGraf, ord, par, 2); }   // 4h e 6h do mesmo par
+  precisaHistorico = true;
+  vp = rodar();
+  CONFERE(vp == 1 && pedidos == 2 && graf[0].n == 16);  // o 4 h copia do 6 h
+
+  // 0.7.7: cotação inicial de um par da Principal sem cotação (uma tentativa; falha não conta)
+  zerar(); montar({2}); graf[0].n = 24; graf[0].precisa = false; precisaHistorico = false;
+  strcpy(parSim[1], "XRPBRL"); strcpy(parSim[2], "SOLBRL"); atualizarInfoPares();
+  nPrinc = 2; princSlot[0] = 0; princSlot[1] = 1; pedidosTicker = 0; falhasSeguidas = 0;
+  int vi = rodar();
+  CONFERE(vi == 1 && pedidosTicker == 1 && parCot[1].temDado && fabs(parCot[1].preco - 12.345) < 1e-9);
+  CONFERE(fabs(parCot[1].var24 - 2.875) < 1e-6 && tls.fechou == 1);
+  CONFERE(rodar() == 0 && pedidosTicker == 1);
+  nPrinc = 3; princSlot[2] = 2; tickerFalha = true;
+  vi = rodar();
+  CONFERE(vi == 1 && pedidosTicker == 2 && !parCot[2].temDado && parCot[2].inicialFeita && falhasSeguidas == 0);
+  CONFERE(rodar() == 0);                   // não insiste: o stream traz o preço quando mudar
+  tickerFalha = false; nPrinc = 1;
 
   printf(falhas ? "%d FALHA(S)\n" : "teste_lote: tudo certo\n", falhas);
   return falhas != 0;
