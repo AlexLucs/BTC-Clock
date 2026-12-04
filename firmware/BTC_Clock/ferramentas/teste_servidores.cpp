@@ -9,6 +9,7 @@
 #define PGM_P const char*
 #define strcmp_P strcmp
 #define strcpy_P strcpy
+#define strncpy_P strncpy
 #define snprintf_P snprintf
 static uint32_t agoraMs = 0;
 static uint32_t millis() { return agoraMs; }

@@ -1,6 +1,6 @@
 # BTC Clock
 
-Firmware próprio para o Smart Weather Clock (ESP8266, tela ST7789 240×240): cotação do BTC em reais (Binance) e gráficos de velas; desde a 0.7.6, até 3 pares da Binance ao mesmo tempo (um por tela).
+Firmware próprio para o Smart Weather Clock (ESP8266, tela ST7789 240×240): cotação do BTC em reais (Binance) e gráficos de velas; até 3 pares da Binance ao mesmo tempo (desde a 0.7.7, até 3 na tela Principal e gráficos livres de período e par).
 
 ## Estrutura
 

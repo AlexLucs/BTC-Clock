@@ -22,6 +22,13 @@ details summary{cursor:pointer;color:#aaa;margin-top:8px}
 .seg{display:inline-flex}.seg button{border-radius:0;margin-left:-1px}.seg button:first-child{border-radius:4px 0 0 4px}.seg button:last-child{border-radius:0 4px 4px 0}
 .chip{font-size:12px;padding:2px 8px;border-radius:4px;background:#222;color:#aaa}.chip.p{background:#3a2a10;color:#f7931a}
 #atb{border-top:1px solid #444;margin-top:6px;padding-top:6px}#atb b{color:#f7931a}
+.chips{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.cpar{display:inline-flex;align-items:center;gap:6px;border:1px solid #444;border-radius:16px;padding:3px 4px 3px 3px;font-size:14px}
+.cpar button{border:0;background:none;padding:0 6px;color:#888;font-size:16px;line-height:1}.cpar button:hover{color:#e66;background:none}
+.lgo{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:#f7931a;color:#111;font-size:12px;font-weight:700}
+select.mais{border-style:dashed;border-radius:16px;color:#aaa}
+.gl{display:grid;grid-template-columns:22px minmax(0,1fr) minmax(0,1fr) 28px;gap:8px;align-items:center;padding:5px 0;border-top:1px solid #2a2a2a}
+.gl:first-child{border:0}.gl .n{color:#777;font-size:13px}.gl .x{padding:4px 0;color:#888}.gl .x:hover{color:#e66}
 #jsv{font:22px monospace;width:100%;box-sizing:border-box;text-align:center;margin:10px 0;color:#f7931a}
 </style></head><body>
 <h1>BTC Clock<small id="ver"></small></h1>
@@ -33,16 +40,15 @@ details summary{cursor:pointer;color:#aaa;margin-top:8px}
 <div class="linha" id="atb" style="display:none"></div></section>
 
 <section><h2>Telas e rodízio</h2>
-<div class="bloco"><div class="linha"><b class="rot">Principal</b><label><input type="checkbox" id="lp" onchange="rodizio()"> mostrar</label> por <input type="number" min="1" max="3600" id="dp" oninput="adiar(rodizio)"> s</div>
+<div class="bloco"><div class="linha"><b class="rot">Principal</b><label><input type="checkbox" id="lp" onchange="rodizio()"> mostrar</label> por <input type="number" min="1" max="3600" id="dp" oninput="adiar(rodizio)"> s cada par</div>
 <div class="linha"><span class="rot">Variação</span><span class="seg" id="vds"><button data-v="0">24 h</button><button data-v="1">No dia (desde 00:00)</button></span></div>
-<div class="linha"><span class="rot">Par</span><select id="par_p" onchange="par('p',this)"></select></div></div>
+<div class="linha"><span class="rot">Pares</span><span id="pchips" class="chips"></span></div></div>
 <div class="bloco"><div class="linha"><b class="rot">Gráficos</b><label><input type="checkbox" id="lg" onchange="rodizio()"> mostrar</label> por <input type="number" min="1" max="3600" id="dg" oninput="adiar(rodizio)"> s cada</div>
-<div class="linha"><span class="rot">Períodos <span id="pc" class="dica"></span></span><span id="pers" class="linha" style="margin:0"></span></div>
-<div class="linha"><span class="rot">Pares</span><span id="parg" class="linha" style="margin:0"></span></div>
-<div class="linha"><span class="rot">Ordem</span><span class="seg" id="its"><button data-v="0">Principal, depois os gráficos</button><button data-v="1">Principal entre cada gráfico</button></span></div>
+<div id="glista" style="max-width:520px"></div>
+<div class="linha"><button id="gmais" onclick="grafMais()">+ Gráfico</button></div>
+<div class="linha"><span class="rot">Ordem</span><span class="seg" id="its"><button data-v="0">Principal, depois os gráficos</button><button data-v="1">Cada par com os gráficos dele</button></span></div>
 <div class="linha"><span class="rot">Sequência</span><span id="seq" class="linha" style="margin:0;gap:4px"></span></div>
-<div class="dica" id="pd">Até 3 períodos; a tela mostra do menor para o maior.</div>
-<div class="dica">Até 3 pares diferentes entre a Principal e os gráficos; "Outro…" aceita qualquer par à vista da Binance.</div></div></section>
+<div class="dica" id="pd"></div></div></section>
 
 <section><h2>Tela</h2>
 <div class="linha">Brilho <input type="range" min="1" max="100" id="br" oninput="$('brv').value=this.value" onchange="brilho(this.value)">
@@ -113,12 +119,12 @@ details summary{cursor:pointer;color:#aaa;margin-top:8px}
 <div class="dica" id="jm"></div></div></div>
 <script>
 // [chave, rótulo] — '#' abre um grupo
-const S=[['#','Cotação'],['par','Par da Principal'],['cotacao','Preço e variação 24 h'],['var_dia','Variação no dia'],['idade_s','Última confirmação da Binance'],['ws','WebSocket'],['par_d0','Pares em uso'],['par_d1',''],['par_d2',''],['ultimo_erro','Último erro'],
+const S=[['#','Cotação'],['par','Pares da Principal'],['cotacao','Preço e variação 24 h (1º par)'],['var_dia','Variação no dia'],['idade_s','Última confirmação da Binance'],['ws','WebSocket'],['par_d0','Pares em uso'],['par_d1',''],['par_d2',''],['ultimo_erro','Último erro'],
 ['#','Gráfico'],['velas','Velas'],['historico','Histórico'],['historico_lote','Último histórico'],['tela','Na tela agora'],
 ['#','Rede'],['wifi','Wi-Fi'],['ssid','Rede'],['ip','IP'],['rssi','Sinal'],['hora','Hora'],
 ['#','Sistema'],['versao','Versão'],['uptime','Ativo há']];
 const D=[['#','Memória'],['heap_livre','Heap livre (mín inclui os handshakes)'],['heap_bloco','Maior bloco livre'],['heap_frag','Fragmentação'],['heap_oom','Pedidos de memória recusados'],['web_recusa','Pedidos da página recusados'],['pilha_livre','Pilha livre (mínima)'],
-['#','Binance'],['ws_conexoes','Conexões do WebSocket'],['ws_msgs','Mensagens recebidas'],['ws_sondas','Sondas (após 20 s sem cotação)'],['ws_desc','Quadros descartados'],['silencio_max','Maior silêncio'],['historico_det','Histórico'],['historico_tempo','Tempo de carga do histórico'],['abertura_dia','Abertura do dia'],
+['#','Binance'],['ws_conexoes','Conexões do WebSocket'],['ws_msgs','Mensagens recebidas'],['ws_sondas','Sondas (sem cotação)'],['ws_sonda_s','Intervalo da sonda agora (20 a 60 s)'],['ws_desc','Quadros descartados'],['silencio_max','Maior silêncio'],['historico_det','Histórico'],['historico_tempo','Tempo de carga do histórico'],['abertura_dia','Abertura do dia'],
 ['#','Conexão segura (TLS)'],['tls_conexoes','Conexões desde a partida'],['tls_rx','Buffer de recepção'],['tls_registro','Maior registro recebido'],['handshake_ws','Handshake do WebSocket'],['handshake_hist','Handshake do histórico'],['heap_tls','Heap antes → com a conexão'],
 ['#','DNS'],['dns_servidores','Servidores'],['dns_consultas','Respostas por origem'],['dns_tempo','Tempo de resolução'],
 ['#','Desempenho'],['cpu_medida','CPU (medida)'],['loop','Volta do loop (recente)'],['loop_max','Volta mais longa'],['desenho','Desenho da tela'],
@@ -140,7 +146,7 @@ function fmtUp(s){const d=Math.floor(s/86400),h=Math.floor(s/3600)%24,m=Math.flo
 function esc(t){return String(t).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
 function sinal(r){return r+' dBm ('+(r>=-60?'ótimo':r>=-70?'bom':r>=-80?'fraco':'muito fraco')+')'}
 function valor(k,j){let v=j[k];if(v===undefined)return null;
-if(k==='uptime')return fmtUp(v);if(k==='cpu_medida')return v+' MHz'+(Math.abs(v-j.cpu_mhz)>8?' <span class="ruim">(configurada: '+j.cpu_mhz+')</span>':'');if(k==='rssi')return sinal(v);
+if(k==='uptime')return fmtUp(v);if(k==='ws_sonda_s')return v+' s';if(k==='cpu_medida')return v+' MHz'+(Math.abs(v-j.cpu_mhz)>8?' <span class="ruim">(configurada: '+j.cpu_mhz+')</span>':'');if(k==='rssi')return sinal(v);
 if(k==='idade_s')return !j.cotacao||j.cotacao==='aguardando'?'—':v>120?'<span class="ruim">há '+v+' s (atraso)</span>':'<span class="ok">há '+v+' s</span>';
 if(k==='hora')return esc(v)+(j.ntp?'':' <span class="ruim">(sem NTP)</span>');
 if(k==='ultimo_erro'&&v==='-')return null;
@@ -174,9 +180,10 @@ $('brl').textContent=j.cpu_mhz>80?'A 160 MHz o brilho vai até 50% (agora: '+j.b
 // Os controles só são preenchidos ao abrir a página e depois de uma mudança: a atualização
 // do status a cada 3 s não mexe no que está sendo digitado.
 if(preencher){preencher=false;const v={br:j.brilho,brv:j.brilho,dp:j.dur_principal,dg:j.dur_grafico,pm:j.prot_min,cpu:j.cpu_mhz,sw:j.ws_pref,sh:j.hist_pref,atc:j.atu_teste?'teste':'estavel'};
-for(const k in v)$(k).value=v[k];$('lp').checked=!!j.liga_principal;vdSel=j.var_dia_liga?1:0;itSel=j.intercalar?1:0;sel=new Set(String(j.periodos).split(', '));$('lg').checked=!!j.liga_grafico;pintar();$('pl').checked=!!j.prot_liga;
+for(const k in v)$(k).value=v[k];$('lp').checked=!!j.liga_principal;vdSel=j.var_dia_liga?1:0;itSel=j.intercalar?1:0;$('lg').checked=!!j.liga_grafico;pintar();$('pl').checked=!!j.prot_liga;
 $('atl').checked=!!j.atu_liga;$('ata').checked=!!j.atu_auto;dnsMostrar(j.dns_ip)}
-if(j.pares!==undefined){const t=String(j.pares).split(','),ix=String(j.pares_idx);if(t.join()!==parTab.join()||ix!==parIdx){parTab=t;parIdx=ix;pintarPares()}}
+if(j.princ!==undefined){const p=String(j.princ).split(',').filter(x=>x),g=String(j.graf).split(',').filter(x=>x).map(x=>{const[a,b]=x.split(':');return{p:a,s:b}});
+if(p.join()!==princ.join()||JSON.stringify(g)!==JSON.stringify(graf)){princ=p;graf=g;pintar()}}
 atualizacao(j);
 if(j.ws_uso!==undefined){marcar('sw',SW,j.ws_pref,j.ws_uso,j.ws_volta_min);marcar('sh',SH,j.hist_pref,j.hist_uso,j.hist_volta_min)}}catch(e){}}
 function aviso(t,ok){$('msg').textContent=t?' '+t:'';$('msg').className=ok?'ok':'ruim';clearTimeout(aviso.t);if(ok&&t)aviso.t=setTimeout(()=>$('msg').textContent='',4000)}
@@ -187,39 +194,58 @@ const t=await r.text();aviso(t,r.ok);preencher=true;st();return r.ok}
 function faixa(id,a,b,nome){const v=+$(id).value;if(!(v>=a&&v<=b)){aviso(nome+': de '+a+' a '+b,false);preencher=true;st();return false}return true}
 function brilho(v){clearTimeout(adiar.brilhoNum);cmd('/api/brilho?val='+v)}
 function brilhoNum(){if(faixa('brv',1,100,'Brilho')){$('br').value=$('brv').value;brilho($('brv').value)}}
-// 0.7.6: pares. FWP = ordem dos períodos no firmware (pares_idx: Principal e depois estes)
-const FWP=['4h','6h','1d','3d','1h','12h','2h','7d'],PARES=['BTCBRL','BTCUSDT','ETHBRL','XRPBRL'];
-let parTab=['BTCBRL','',''],parIdx='000000000';
+// 0.7.7: telas. Principal: até 3 pares (rótulos); gráficos: até 3 linhas (período + par). Até 3 pares
+// diferentes somando tudo. Cada mudança manda a lista inteira (/api/principal ou /api/graficos).
+const PARES=['BTCBRL','BTCUSDT','ETHBRL','XRPBRL'];
+let princ=['BTCBRL'],graf=[{p:'1d',s:'BTCBRL'}],vdSel=0,itSel=0;
 function rotPar(s){const m=s.match(/^(.+?)(FDUSD|USDT|USDC|BRL|EUR|USD|BTC|ETH|BNB|TRY)$/);return m?m[1]+'/'+m[2]:s}
-function parDe(t){const i=t==='p'?0:1+FWP.indexOf(t);return parTab[+parIdx[i]]||'BTCBRL'}
-function opcoesPar(atual){const l=PARES.includes(atual)?PARES:[...PARES,atual];
-return l.map(s=>'<option value="'+s+'"'+(s===atual?' selected':'')+'>'+rotPar(s)+'</option>').join('')+'<option value="outro">Outro…</option>'}
-function pintarPares(){$('par_p').innerHTML=opcoesPar(parDe('p'));
-$('parg').innerHTML=PER.filter(([v])=>sel.has(v)).map(([v,t])=>'<label>'+t+' <select id="par_'+v+'" onchange="par(\''+v+'\',this)">'+opcoesPar(parDe(v))+'</select></label>').join('')}
+function base(s){return rotPar(s).split('/')[0]}
+function logo(s){return '<span class="lgo">'+esc(s[0])+'</span>'}
+function emUso(){return [...new Set([...princ,...graf.map(g=>g.s)])]}
+function rotPer(p){return (PER.find(x=>x[0]===p)||[p,p])[1]}
+function opcoes2(l,atual){return l.map(([v,t])=>'<option value="'+v+'"'+(v===atual?' selected':'')+'>'+esc(t)+'</option>').join('')}
+function opcoesPar(atual,extra){const l=[...new Set([...PARES,...emUso(),atual].filter(x=>x))];
+return (extra||'')+opcoes2(l.map(s=>[s,rotPar(s)]),atual)+'<option value="outro">Outro…</option>'}
+function dica(t){const n=emUso().length;$('pd').textContent=t||('Pares em uso: '+n+' de 3. Até 3 gráficos; a tela mostra do menor período para o maior.');
+$('pd').className=t?'dica ruim':'dica';clearTimeout(dica.t);if(t)dica.t=setTimeout(()=>dica(''),4000)}
+function pintar(){
+$('pchips').innerHTML=princ.map((s,i)=>'<span class="cpar">'+logo(base(s))+esc(rotPar(s))+(princ.length>1?'<button title="Tirar" onclick="princTirar('+i+')">×</button>':'<span style="width:6px"></span>')+'</span>').join('')+
+(princ.length<3?'<select class="mais" onchange="princMais(this)">'+opcoesPar('','<option value="" selected>+ Par</option>')+'</select>':'');
+$('glista').innerHTML=graf.map((g,i)=>'<div class="gl"><span class="n">'+(i+1)+'</span><select onchange="grafMuda('+i+',\'p\',this)">'+opcoes2(PER,g.p)+'</select>'+
+'<select onchange="grafMuda('+i+',\'s\',this)">'+opcoesPar(g.s)+'</select>'+(graf.length>1?'<button class="x" title="Tirar" onclick="grafTirar('+i+')">×</button>':'<span></span>')+'</div>').join('');
+$('gmais').style.display=graf.length<3?'':'none';
+for(const[id,x]of[['vds',vdSel],['its',itSel]])for(const b of $(id).children)b.className=+b.dataset.v===x?'on':'';
+const lp=$('lp').checked,lg=$('lg').checked;
+// a mesma sequência do firmware (graficos.h, seqRodizio): gráficos do menor período ao maior
+const ord=graf.map((g,i)=>[g,i]).sort((a,b)=>PER.findIndex(x=>x[0]===a[0].p)-PER.findIndex(x=>x[0]===b[0].p)||a[1]-b[1]).map(x=>x[0]);
+const P=s=>({t:rotPar(s),p:1}),G=g=>({t:rotPer(g.p)+' · '+base(g.s)});let q=[];
+if(!lg||!ord.length)q=lp?princ.map(P):[];else if(!lp)q=ord.map(G);else if(!itSel)q=[...princ.map(P),...ord.map(G)];
+else{const u=new Set();princ.forEach(s=>{let a=0;ord.forEach(g=>{if(!u.has(g)&&g.s===s){q.push(P(s),G(g));u.add(g);a=1}});if(!a)q.push(P(s))});
+ord.forEach(g=>{if(!u.has(g))q.push(P(princ[0]),G(g))})}
+$('seq').innerHTML=q.map(x=>'<span class="chip'+(x.p?' p':'')+'">'+esc(x.t)+'</span>').join(' → ')+' ↻';dica('')}
 // Confere na Binance pelo navegador (a Binance aceita pedidos de outras páginas); sem acesso, pergunta
 async function parExiste(s){try{const r=await fetch('https://data-api.binance.vision/api/v3/exchangeInfo?symbol='+s);
 if(r.status===400)return 'não existe na Binance';if(!r.ok)throw 0;const j=await r.json();
 const x=(j.symbols||[])[0];return !x?'não existe na Binance':x.status!=='TRADING'?'sem negociação na Binance agora ('+x.status+')':''}
 catch(e){return confirm('Não deu para conferir '+s+' na Binance a partir deste navegador. Usar assim mesmo?')?'':'cancelado'}}
-async function par(t,el){let s=el.value;
+// Par escolhido num seletor: "Outro…" pergunta o símbolo; fora da lista, confere na Binance. null = desistiu.
+async function escolherPar(v){let s=v;
 if(s==='outro'){s=(prompt('Par da Binance, sem barra (ex.: SOLBRL, ETHUSDT):')||'').trim().toUpperCase().replace('/','');
-if(!s){pintarPares();return}if(!/^[A-Z0-9]{5,15}$/.test(s)){aviso('par inválido: '+s,false);pintarPares();return}}
-if(!PARES.includes(s)){aviso('conferindo '+s+' na Binance…',true);const e=await parExiste(s);if(e){aviso(s+': '+e,false);pintarPares();return}}
-cmd('/api/par?tela='+t+'&s='+s)}
-
-// 0.6.6: períodos em botões (até 3), ordem e variação em botões lado a lado e a prévia da sequência
-let sel=new Set(),vdSel=0,itSel=0;
-function dica(t){$('pd').textContent=t||'Até 3 períodos; a tela mostra do menor para o maior.';$('pd').className=t?'dica ruim':'dica';clearTimeout(dica.t);if(t)dica.t=setTimeout(()=>dica(''),4000)}
-function pintar(){const c=sel.size;$('pc').textContent=c+' de 3';
-PER.forEach(([v])=>{$('p_'+v).className='pill'+(sel.has(v)?' on':c>=3?' off':'')});
-for(const[id,x]of[['vds',vdSel],['its',itSel]])for(const b of $(id).children)b.className=+b.dataset.v===x?'on':'';
-const lp=$('lp').checked,lg=$('lg').checked,g=PER.filter(([v])=>sel.has(v)).map(p=>p[1]);let q=[];
-if(!lg)q=['P'];else if(!lp)q=g;else if(itSel)g.forEach(x=>q.push('P',x));else q=['P',...g];
-pintarPares();
-$('seq').innerHTML=q.map(x=>'<span class="chip'+(x==='P'?' p':'')+'">'+(x==='P'?'Principal':x)+'</span>').join(' → ')+' ↻'}
-function periodo(v){if(sel.has(v)){if(sel.size===1)return dica('Deixe pelo menos 1 período.');sel.delete(v)}
-else{if(sel.size>=3)return dica('Já há 3 marcados: desmarque um antes.');sel.add(v)}
-dica('');pintar();cmd('/api/periodo?p='+[...sel].join(','))}
+if(!s)return null;if(!/^[A-Z0-9]{5,15}$/.test(s)){aviso('par inválido: '+s,false);return null}}
+if(!s)return null;
+if(!PARES.includes(s)&&!emUso().includes(s)){aviso('conferindo '+s+' na Binance…',true);const e=await parExiste(s);if(e){aviso(s+': '+e,false);return null}}
+return s}
+function recusa(t){pintar();dica(t)}
+function limite(p,g){if(new Set([...p,...g.map(x=>x.s)]).size>3){recusa('No máximo 3 pares diferentes somando a Principal e os gráficos.');return false}return true}
+function enviarP(p){if(!limite(p,graf))return;princ=p;pintar();cmd('/api/principal?pares='+p.join(','))}
+function enviarG(g){if(!limite(princ,g))return;
+if(new Set(g.map(x=>x.p+':'+x.s)).size<g.length)return recusa('Esse gráfico já existe (mesmo período e mesmo par).');
+graf=g;pintar();cmd('/api/graficos?g='+g.map(x=>x.p+':'+x.s).join(','))}
+async function princMais(el){const s=await escolherPar(el.value);if(!s)return pintar();if(princ.includes(s))return recusa('Esse par já está na Principal.');enviarP([...princ,s])}
+function princTirar(i){enviarP(princ.filter((_,k)=>k!==i))}
+async function grafMuda(i,c,el){const g=graf.map(x=>({...x}));if(c==='p')g[i].p=el.value;else{const s=await escolherPar(el.value);if(!s)return pintar();g[i].s=s}enviarG(g)}
+function grafTirar(i){enviarG(graf.filter((_,k)=>k!==i))}
+function grafMais(){const s=princ[0];const p=PER.map(x=>x[0]).find(p=>!graf.some(g=>g.p===p&&g.s===s))||'1d';enviarG([...graf,{p,s}])}
 function rodizio(){clearTimeout(adiar.rodizio);if(!faixa('dp',1,3600,'Principal')||!faixa('dg',1,3600,'Gráfico'))return;
 cmd('/api/rodizio?principal='+$('dp').value+'&grafico='+$('dg').value+'&lp='+($('lp').checked?1:0)+'&lg='+($('lg').checked?1:0)+'&int='+itSel+'&vd='+vdSel)}
 function protecao(){clearTimeout(adiar.protecao);if(!faixa('pm',1,1440,'Intervalo'))return;
@@ -285,6 +311,5 @@ ciclo(st,3000,t=>tSt=t);ciclo(log,15000,t=>tLog=t)}
 // 0.7.3: ajuda sempre em uma linha; se não couber, o texto inteiro aparece ao passar o mouse
 function titulos(){for(const e of document.querySelectorAll('.dica'))e.title=e.scrollWidth>e.clientWidth?e.textContent:''}
 setInterval(titulos,3000);addEventListener('resize',titulos);
-$('pers').innerHTML=PER.map(([v,t,d])=>'<button class="pill" id="p_'+v+'" title="'+d+'" onclick="periodo(\''+v+'\')">'+t+'</button>').join('');
 for(const[id,f]of[['vds',x=>vdSel=x],['its',x=>itSel=x]])$(id).onclick=e=>{const v=e.target.dataset.v;if(v===undefined)return;f(+v);pintar();rodizio()};opcoes('sw',SW);opcoes('sh',SH);st();log();iniciar();
 </script></body></html>

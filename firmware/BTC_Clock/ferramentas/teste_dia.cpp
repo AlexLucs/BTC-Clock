@@ -42,16 +42,22 @@ static uint8_t nGraf = 0;
 static bool ligaGrafico = true, varDia = false, wsAberto = true, temDado = false;
 static uint32_t velasPeloPreco = 0, falhasSeguidas = 0, falhaDesdeMs = 0, ultimoOkMs = 0, proximoHistMs = 0;
 static uint8_t histFalhasSeguidas = 0;
-static double preco = 0, variacao = 0;
 enum : uint8_t { AB_NENHUMA, AB_STREAM, AB_VELAS, AB_HISTORICO };
-static double   aberturaDia = 0;
-static uint32_t aberturaDiaT = 0;
-static uint8_t  aberturaOrigem = AB_NENHUMA;
-static bool     aberturaEsperaStream = false, precisaAbertura = false;
-static uint32_t aberturaEsperaMs = 0, aberturaPedidos = 0, aberturaFalhas = 0, aberturaQuandoT = 0;
-static uint32_t ultimoTickerT = 0;
+static uint32_t aberturaDiaT = 0, aberturaPedidos = 0, aberturaFalhas = 0;
 static void confirmar() { ultimoOkMs = millis(); }
+#define PROGMEM
+#define memcpy_P memcpy
+#define WS_SONDA_MS 20000
+#define WS_SONDA_MAX_MS 60000
+#define WS_SONDA_SOBE_MS 10000
+#define WS_SONDA_DESCE_MS 2000
 #include "_dia.h"
+// 0.7.7: a abertura é por par; o teste usa o par 0 (o da Principal)
+#define aberturaDia          parCot[0].ab.v
+#define aberturaOrigem       parCot[0].ab.origem
+#define aberturaEsperaStream parCot[0].ab.espera
+#define precisaAbertura      parCot[0].ab.precisa
+#define ultimoTickerT        parCot[0].ab.tickerT
 
 static int falhas = 0;
 #define CONFERE(c) do { if (!(c)) { printf("FALHOU linha %d: %s\n", __LINE__, #c); falhas++; } } while (0)
@@ -62,6 +68,8 @@ static void zerar() {
   aberturaDia = 0; aberturaDiaT = 0; aberturaOrigem = AB_NENHUMA; aberturaEsperaStream = precisaAbertura = false;
   ultimoTickerT = 0; varDia = true; wsAberto = true; ligaGrafico = true; temDado = false; logs.clear();
   memset(graf, 0, sizeof graf); nGraf = 0;
+  for (auto& p : parCot) p = ParCot();
+  atualizarInfoPares();
 }
 // avança o relógio (parede e millis juntos) e roda o loop: conferirDia
 static void passar(uint32_t s) { paredeAgora += s; msAgora += s * 1000; conferirDia(); }
@@ -155,6 +163,41 @@ int main() {
   ligaGrafico = false; cotacao(50, M29 + 190);         // Gráfico desligado: nada muda
   CONFERE(graf[0].v[1].h == 9);
   CONFERE(velasPeloPreco == 2);
+
+  // 10) 0.7.7: dois pares na Principal, cada um com a sua abertura
+  zerar(); nPrinc = 2; princSlot[0] = 0; princSlot[1] = 1; strcpy(parSim[1], "ETHBRL"); atualizarInfoPares();
+  paredeAgora = M29 + 10 * 3600; conferirDia();
+  CONFERE(parCot[0].ab.precisa && parCot[1].ab.precisa && aberturaPendente() == 0);
+  parCot[0].ab.precisa = false;
+  CONFERE(aberturaPendente() == 1);
+  // virada: o par 0 com cotação contínua espera o stream; o par 1 (última cotação há 2 min) busca
+  zerar(); nPrinc = 2; princSlot[0] = 0; princSlot[1] = 1; strcpy(parSim[1], "ETHBRL"); atualizarInfoPares();
+  paredeAgora = M29 - 120; conferirDia(); parCot[0].ab.precisa = parCot[1].ab.precisa = false;
+  novaCotacao(1, 9000, 8900, M29 - 120);
+  passar(119); cotacao(1, M29 - 1); passar(1);
+  CONFERE(parCot[0].ab.espera && !parCot[1].ab.espera && parCot[1].ab.precisa);
+  novaCotacao(1, 9100, 8900, M29 + 5);             // depois da virada, sem espera: não vira abertura
+  CONFERE(parCot[1].ab.v == 0);
+  cotacao(5, M29);
+  CONFERE(parCot[0].ab.v == 5 && parCot[0].ab.origem == AB_STREAM);
+  // um par que não está na Principal não busca abertura
+  zerar(); nPrinc = 1; princSlot[0] = 0; strcpy(parSim[2], "XRPBRL"); atualizarInfoPares();
+  paredeAgora = M29 + 3600; conferirDia();
+  CONFERE(parCot[0].ab.precisa && !parCot[2].ab.precisa);
+  nPrinc = 1;
+
+  // 11) 0.7.7: sonda ajustável (20 a 60 s)
+  wsSondaIntMs = WS_SONDA_MS; wsUltCotMs = 0; wsCotDesdeSonda = false;
+  sondaRespondida(); CONFERE(wsSondaIntMs == 30000);          // mercado parado: sobe
+  sondaRespondida(); sondaRespondida(); sondaRespondida(); sondaRespondida();
+  CONFERE(wsSondaIntMs == 60000);                               // teto
+  msAgora += 40000; sondaCotacao();                             // cotação sem folga (40 s > metade): não desce
+  CONFERE(wsSondaIntMs == 60000);
+  sondaRespondida(); CONFERE(wsSondaIntMs == 60000);            // houve cotação desde a última sonda: não sobe
+  for (int i = 0; i < 30; i++) { msAgora += 1000; sondaCotacao(); }   // cotações a cada 1 s: desce 2 s cada
+  CONFERE(wsSondaIntMs == 20000);                               // piso
+  sondaRespondida(); CONFERE(wsSondaIntMs == 20000);            // teve cotação: fica
+  sondaRespondida(); CONFERE(wsSondaIntMs == 30000);
 
   printf(falhas ? "%d FALHA(S)\n" : "teste_dia: tudo certo\n", falhas);
   return falhas != 0;

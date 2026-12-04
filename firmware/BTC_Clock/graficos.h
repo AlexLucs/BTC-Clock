@@ -28,20 +28,15 @@ static inline bool velaPorPreco(Vela* v, uint8_t& n, uint8_t max, uint32_t seg, 
   return true;
 }
 
-// Períodos marcados (bits de "mascara", posição na tabela) em ordem de duração (n × seg), no máximo
-// MAX_GRAF (os mais curtos ficam). Empate: a posição menor primeiro. Devolve quantos.
-static inline uint8_t ordenarPeriodos(uint8_t mascara, const uint32_t* duracao, uint8_t nPer, uint8_t* out) {
-  uint8_t k = 0;
-  for (uint8_t i = 0; i < nPer && i < 8; i++) {
-    if (!(mascara & (1u << i))) continue;
-    uint8_t j = k < MAX_GRAF ? k++ : MAX_GRAF;     // j = posição de inserção (MAX_GRAF = fora, se for o maior)
-    while (j > 0 && duracao[out[j - 1]] > duracao[i]) {
-      if (j < MAX_GRAF) out[j] = out[j - 1];
-      j--;
-    }
-    if (j < MAX_GRAF) out[j] = i;
+// 0.7.7: gráficos numa lista livre de até MAX_GRAF (período, par). Ordem na tela: duração (n × seg) do
+// período; empate (o mesmo período com pares diferentes): a ordem da lista. Devolve em ord os índices da
+// lista na ordem da tela.
+static inline void ordenarGraficos(const uint8_t* per, uint8_t n, const uint32_t* duracao, uint8_t* ord) {
+  for (uint8_t i = 0; i < n; i++) {
+    uint8_t j = i;
+    while (j > 0 && duracao[per[ord[j - 1]]] > duracao[per[i]]) { ord[j] = ord[j - 1]; j--; }
+    ord[j] = i;
   }
-  return k;
 }
 
 static inline uint8_t contarBits(uint8_t m) { uint8_t c = 0; while (m) { c += m & 1; m >>= 1; } return c; }
@@ -52,17 +47,37 @@ static inline uint32_t meiaNoiteLocal(uint32_t t, int32_t fusoS) {
   return (uint32_t)(l - l % 86400 - fusoS);
 }
 
-// Sequência do rodízio: PASSO_PRINCIPAL ou o índice do gráfico (0..nG-1). Com a Principal intercalada:
-// P, G0, P, G1, P, G2; sem: P, G0, G1, G2. Só a Principal ou só os gráficos: sem P / sem gráficos.
-#define PASSO_PRINCIPAL 0xFF
-static inline uint8_t seqRodizio(bool lp, bool lg, uint8_t nG, bool intercalar, uint8_t* seq) {
+// Sequência do rodízio: PASSO_PRINCIPAL | i (Principal do i-ésimo par dela) ou o índice do gráfico
+// (0..nG-1, já na ordem da tela). 0.7.7: até 3 pares na Principal.
+//   Sem intercalar: P1, P2, P3, G1, G2, G3.
+//   Intercalada (Leon, 04/12): cada par da Principal seguido dos gráficos dele, com a Principal antes de
+//   cada um: P(BTC), G BTC, P(BTC), G BTC, P(ETH), G ETH...; um par sem gráfico aparece uma vez; gráficos
+//   de um par que não está na Principal vão no fim, cada um depois da Principal do 1º par.
+//   Com um par só, igual à 0.6.5: P, G1, P, G2, P, G3.
+// Só a Principal ou só os gráficos: sem gráficos / sem P. seq precisa de MAX_SEQ posições.
+#define PASSO_PRINCIPAL 0x80
+#define MAX_SEQ (3 * MAX_GRAF + 3)
+static inline uint8_t seqRodizio(bool lp, bool lg, uint8_t nP, const uint8_t* parP, uint8_t nG, const uint8_t* parG,
+                                 bool intercalar, uint8_t* seq) {
   uint8_t k = 0;
-  if (!lg || !nG) { if (lp) seq[k++] = PASSO_PRINCIPAL; return k; }
-  if (lp && !intercalar) seq[k++] = PASSO_PRINCIPAL;
-  for (uint8_t i = 0; i < nG; i++) {
-    if (lp && intercalar) seq[k++] = PASSO_PRINCIPAL;
-    seq[k++] = i;
+  if (!nP) lp = false;
+  if (!lg || !nG) { if (lp) for (uint8_t i = 0; i < nP; i++) seq[k++] = (uint8_t)(PASSO_PRINCIPAL | i); return k; }
+  if (!lp) { for (uint8_t g = 0; g < nG; g++) seq[k++] = g; return k; }
+  if (!intercalar) {
+    for (uint8_t i = 0; i < nP; i++) seq[k++] = (uint8_t)(PASSO_PRINCIPAL | i);
+    for (uint8_t g = 0; g < nG; g++) seq[k++] = g;
+    return k;
   }
+  bool usado[MAX_GRAF] = {false};
+  for (uint8_t i = 0; i < nP; i++) {
+    bool algum = false;
+    for (uint8_t g = 0; g < nG; g++) {
+      if (usado[g] || parG[g] != parP[i]) continue;
+      seq[k++] = (uint8_t)(PASSO_PRINCIPAL | i); seq[k++] = g; usado[g] = true; algum = true;
+    }
+    if (!algum) seq[k++] = (uint8_t)(PASSO_PRINCIPAL | i);
+  }
+  for (uint8_t g = 0; g < nG; g++) if (!usado[g]) { seq[k++] = PASSO_PRINCIPAL; seq[k++] = g; }
   return k;
 }
 
@@ -92,30 +107,31 @@ static inline uint8_t copiarUltimas(Vela* dst, uint8_t max, const Vela* src, uin
 #ifndef MAX_VELAS_GRAF
 #define MAX_VELAS_GRAF 24
 #endif
-struct Grafico { uint8_t per, n; bool precisa; Vela v[MAX_VELAS_GRAF]; };
+struct Grafico { uint8_t per, n; bool precisa; uint8_t par; Vela v[MAX_VELAS_GRAF]; };   // 0.7.7: par (posição na tabela)
 
 static inline void trocarGraf(Grafico* g, uint8_t a, uint8_t b) {   // byte a byte: sem ~0,5 KB na pilha
   uint8_t* x = (uint8_t*)&g[a]; uint8_t* y = (uint8_t*)&g[b];
   for (size_t i = 0; i < sizeof(Grafico); i++) { uint8_t t = x[i]; x[i] = y[i]; y[i] = t; }
 }
 
-// Põe os gráficos na ordem "ord" (k períodos, já em ordem de duração), mantendo as velas dos que já
-// estavam. Os novos ficam sem velas e com "precisa". Devolve os bits das posições novas.
-static inline uint8_t reordenarGraficos(Grafico* g, uint8_t& nG, const uint8_t* ord, uint8_t k) {
+// Põe os gráficos na ordem (per[i], par[i]) (k gráficos, já na ordem da tela), mantendo as velas dos
+// que já estavam (mesmo período e mesmo par). Os novos ficam sem velas e com "precisa". Devolve os bits
+// das posições novas.
+static inline uint8_t reordenarGraficos(Grafico* g, uint8_t& nG, const uint8_t* per, const uint8_t* par, uint8_t k) {
   for (uint8_t s = nG; s < MAX_GRAF; s++) { g[s].per = GRAF_VAZIO; g[s].n = 0; g[s].precisa = false; }
   uint8_t novos = 0;
   for (uint8_t i = 0; i < k; i++) {
     int8_t j = -1;
-    for (uint8_t s = i; s < MAX_GRAF; s++) if (g[s].per == ord[i]) { j = (int8_t)s; break; }
-    if (j < 0) {                           // posição livre: vazia ou com um período que saiu
+    for (uint8_t s = i; s < MAX_GRAF; s++) if (g[s].per == per[i] && g[s].par == par[i]) { j = (int8_t)s; break; }
+    if (j < 0) {                           // posição livre: vazia ou com um gráfico que saiu
       for (uint8_t s = i; s < MAX_GRAF && j < 0; s++) {
         bool fica = false;
-        for (uint8_t q = 0; q < k; q++) if (g[s].per == ord[q]) fica = true;
+        for (uint8_t q = 0; q < k; q++) if (g[s].per == per[q] && g[s].par == par[q]) fica = true;
         if (!fica) j = (int8_t)s;
       }
       if (j < 0) return novos;             // não acontece (k ≤ MAX_GRAF)
       for (uint8_t s = (uint8_t)j; s > i; s--) trocarGraf(g, s, s - 1);   // desce mantendo a ordem dos outros
-      g[i].per = ord[i]; g[i].n = 0; g[i].precisa = true;
+      g[i].per = per[i]; g[i].par = par[i]; g[i].n = 0; g[i].precisa = true;
       novos |= (uint8_t)(1u << i);
     } else {
       for (uint8_t s = (uint8_t)j; s > i; s--) trocarGraf(g, s, s - 1);

@@ -11,11 +11,13 @@ def funcao(assinatura):
     i = s.index(assinatura)
     return s[i:s.index("\n}\n", i) + 3]
 
-partes = [s[s.index("struct Periodo {"):s.index("#define N_PERIODOS")], "#define N_PERIODOS (sizeof PERIODOS / sizeof PERIODOS[0])\n",
-          # 0.7.6: estado dos pares da Binance (tabela, posição de cada tela, cotação por par)
-          s[s.index("// 0.7.6: pares da Binance. Tabela"):s.index("static void marcarHistorico()")]]
+partes = [s[s.index("struct Periodo {"):s.index("\n", s.index("static inline Periodo PER(")) + 1],
+          # 0.7.6/0.7.7: pares da Binance (tabela, Principal, cotação e abertura por par) e a sonda ajustável
+          s[s.index("// 0.7.6: pares da Binance numa"):s.index("static void marcarHistorico()")],
+          s[s.index("// 0.7.7: intervalo da sonda"):s.index("static void definirAbertura(")]]
 for f in ("static void definirAbertura(", "static void velasPorPreco(", "static void novaCotacao(",
-          "static bool aberturaPelasVelas(", "static void conferirDia() {", "static void escolherVarDia("):
+          "static bool aberturaPelasVelas(", "static int8_t aberturaPendente(", "static bool aberturasPelasVelas(",
+          "static void pedirAbertura(", "static void conferirDia() {", "static void escolherVarDia("):
     partes.append(funcao(f))
 with open(os.path.join(AQUI, "_dia.h"), "w", encoding="utf-8") as f:
     f.write("// Gerado por extrair_dia.py a partir do BTC_Clock.ino\n" + "\n".join(partes))

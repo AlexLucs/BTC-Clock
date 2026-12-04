@@ -37,23 +37,22 @@ int main() {
     CONFERE(!velaPorPreco(v, n, 4, 60, 1400, 0));           // preço inválido
   }
 
-  // --- ordenarPeriodos ---
+  // --- ordenarGraficos (0.7.7: lista livre; empate na ordem da lista) ---
   {
     uint8_t o[3];
-    uint8_t k = ordenarPeriodos((1 << 2) | (1 << 4) | (1 << 1), DUR, 8, o);   // 1d, 1h, 6h
-    CONFERE(k == 3 && o[0] == 4 && o[1] == 1 && o[2] == 2);                   // 1h, 6h, 1d
-    k = ordenarPeriodos(0xFF, DUR, 8, o);                                     // todos: os 3 mais curtos
-    CONFERE(k == 3 && o[0] == 4 && o[1] == 6 && o[2] == 0);                   // 1h, 2h, 4h
-    k = ordenarPeriodos(1 << 7, DUR, 8, o);
-    CONFERE(k == 1 && o[0] == 7);
-    CONFERE(ordenarPeriodos(0, DUR, 8, o) == 0);
-    // todas as combinações de 1 a 3: ordem crescente e os mesmos períodos
-    for (int m = 1; m < 256; m++) {
-      if (contarBits(m) > 3) continue;
-      k = ordenarPeriodos(m, DUR, 8, o);
-      CONFERE(k == contarBits(m));
-      for (int i = 0; i < k; i++) CONFERE(m & (1 << o[i]));
-      for (int i = 1; i < k; i++) CONFERE(DUR[o[i - 1]] <= DUR[o[i]]);
+    const uint8_t p1[3] = {2, 4, 1};                                          // 1d, 1h, 6h
+    ordenarGraficos(p1, 3, DUR, o);
+    CONFERE(o[0] == 1 && o[1] == 2 && o[2] == 0);                             // 1h, 6h, 1d
+    const uint8_t p2[3] = {2, 2, 7};                                          // 1d, 1d, 1 semana
+    ordenarGraficos(p2, 3, DUR, o);
+    CONFERE(o[0] == 0 && o[1] == 1 && o[2] == 2);                             // empate: ordem da lista
+    const uint8_t p3[3] = {7, 2, 2};
+    ordenarGraficos(p3, 3, DUR, o);
+    CONFERE(o[0] == 1 && o[1] == 2 && o[2] == 0);
+    for (int a = 0; a < 8; a++) for (int b = 0; b < 8; b++) for (int c = 0; c < 8; c++) {
+      const uint8_t p[3] = {(uint8_t)a, (uint8_t)b, (uint8_t)c};
+      ordenarGraficos(p, 3, DUR, o);
+      for (int i = 1; i < 3; i++) CONFERE(DUR[p[o[i - 1]]] < DUR[p[o[i]]] || (DUR[p[o[i - 1]]] == DUR[p[o[i]]] && o[i - 1] < o[i]));
     }
   }
 
@@ -69,22 +68,30 @@ int main() {
     CONFERE((m % 3600) == 0);                                     // começa uma vela de 1 h da Binance
   }
 
-  // --- seqRodizio ---
+  // --- seqRodizio (0.7.7: até 3 pares na Principal; intercalada = cada par com os gráficos dele) ---
   {
-    uint8_t s[6]; uint8_t n;
-    n = seqRodizio(true, true, 3, false, s);
-    CONFERE(n == 4 && s[0] == PASSO_PRINCIPAL && s[1] == 0 && s[2] == 1 && s[3] == 2);
-    n = seqRodizio(true, true, 3, true, s);
-    CONFERE(n == 6 && s[0] == PASSO_PRINCIPAL && s[1] == 0 && s[2] == PASSO_PRINCIPAL && s[3] == 1 && s[4] == PASSO_PRINCIPAL && s[5] == 2);
-    n = seqRodizio(true, true, 1, true, s);
-    CONFERE(n == 2 && s[0] == PASSO_PRINCIPAL && s[1] == 0);   // com 1 gráfico, igual nas duas opções
-    n = seqRodizio(true, true, 1, false, s);
-    CONFERE(n == 2 && s[0] == PASSO_PRINCIPAL && s[1] == 0);
-    n = seqRodizio(false, true, 2, true, s);
-    CONFERE(n == 2 && s[0] == 0 && s[1] == 1);                // sem Principal: só os gráficos
-    n = seqRodizio(true, false, 3, true, s);
-    CONFERE(n == 1 && s[0] == PASSO_PRINCIPAL);
-    CONFERE(seqRodizio(false, false, 3, false, s) == 0);
+    uint8_t s[MAX_SEQ]; uint8_t n;
+    const uint8_t P = PASSO_PRINCIPAL;
+    const uint8_t um[1] = {0}, tres[3] = {0, 1, 2};
+    const uint8_t gIg[3] = {0, 0, 0}, gDif[3] = {0, 1, 2}, gFora[3] = {1, 0, 0};
+    n = seqRodizio(true, true, 1, um, 3, gIg, false, s);                 // um par: igual à 0.6.5
+    CONFERE(n == 4 && s[0] == P && s[1] == 0 && s[2] == 1 && s[3] == 2);
+    n = seqRodizio(true, true, 1, um, 3, gIg, true, s);
+    CONFERE(n == 6 && s[0] == P && s[1] == 0 && s[2] == P && s[3] == 1 && s[4] == P && s[5] == 2);
+    n = seqRodizio(true, true, 3, tres, 3, gDif, false, s);              // P1 P2 P3 G1 G2 G3
+    CONFERE(n == 6 && s[0] == P && s[1] == (P | 1) && s[2] == (P | 2) && s[3] == 0 && s[4] == 1 && s[5] == 2);
+    n = seqRodizio(true, true, 3, tres, 3, gDif, true, s);               // P(BTC) G BTC P(ETH) G ETH P(XRP) G XRP
+    CONFERE(n == 6 && s[0] == P && s[1] == 0 && s[2] == (P | 1) && s[3] == 1 && s[4] == (P | 2) && s[5] == 2);
+    n = seqRodizio(true, true, 3, tres, 3, gIg, true, s);                // 3 gráficos do 1º par; os outros sem gráfico
+    CONFERE(n == 8 && s[0] == P && s[1] == 0 && s[2] == P && s[3] == 1 && s[4] == P && s[5] == 2 && s[6] == (P | 1) && s[7] == (P | 2));
+    const uint8_t dois[2] = {0, 2};
+    n = seqRodizio(true, true, 2, dois, 3, gFora, true, s);              // gráfico de par fora da Principal: no fim
+    CONFERE(n == 7 && s[0] == P && s[1] == 1 && s[2] == P && s[3] == 2 && s[4] == (P | 1) && s[5] == P && s[6] == 0);
+    n = seqRodizio(false, true, 3, tres, 2, gDif, true, s);              // sem Principal: só os gráficos
+    CONFERE(n == 2 && s[0] == 0 && s[1] == 1);
+    n = seqRodizio(true, false, 3, tres, 3, gDif, true, s);              // sem gráficos: os pares da Principal
+    CONFERE(n == 3 && s[0] == P && s[1] == (P | 1) && s[2] == (P | 2));
+    CONFERE(seqRodizio(false, false, 3, tres, 3, gDif, false, s) == 0);
   }
 
   // --- fonteVelas / copiarUltimas ---
@@ -102,26 +109,38 @@ int main() {
     CONFERE(copiarUltimas(dst, 16, src, 5) == 5 && dst[0].t == 0);
   }
 
-  // --- reordenarGraficos: mantém as velas dos que ficam, em qualquer troca ---
+  // --- reordenarGraficos: mantém as velas dos que ficam (mesmo período e mesmo par), em qualquer troca ---
   {
     srand(1);
+    auto sortear = [](uint8_t* per, uint8_t* par) {   // 1 a 3 gráficos sem repetir (período, par)
+      uint8_t k = 1 + rand() % 3;
+      for (uint8_t i = 0; i < k; i++) {
+        bool rep;
+        do { per[i] = rand() % 8; par[i] = rand() % 3; rep = false; for (uint8_t j = 0; j < i; j++) if (per[j] == per[i] && par[j] == par[i]) rep = true; } while (rep);
+      }
+      return k;
+    };
     for (int rodada = 0; rodada < 20000; rodada++) {
       static Grafico g[MAX_GRAF];
       uint8_t nG = 0;
-      int m1 = 0; while (!m1 || contarBits(m1) > 3) m1 = rand() & 0xFF;
-      uint8_t o1[3]; uint8_t k1 = ordenarPeriodos(m1, DUR, 8, o1);
-      uint8_t nov = reordenarGraficos(g, nG, o1, k1);
+      uint8_t l1[3], q1[3], ix[3], o1[3], r1[3];
+      uint8_t k1 = sortear(l1, q1);
+      ordenarGraficos(l1, k1, DUR, ix);
+      for (int i = 0; i < k1; i++) { o1[i] = l1[ix[i]]; r1[i] = q1[ix[i]]; }
+      uint8_t nov = reordenarGraficos(g, nG, o1, r1, k1);
       CONFERE(nG == k1 && nov == (1u << k1) - 1);
-      for (int i = 0; i < k1; i++) { g[i].n = 1 + o1[i]; g[i].precisa = false; g[i].v[0].t = 1000 + o1[i]; }   // marca
-      int m2 = 0; while (!m2 || contarBits(m2) > 3) m2 = rand() & 0xFF;
-      uint8_t o2[3]; uint8_t k2 = ordenarPeriodos(m2, DUR, 8, o2);
-      nov = reordenarGraficos(g, nG, o2, k2);
+      for (int i = 0; i < k1; i++) { g[i].n = 1 + o1[i]; g[i].precisa = false; g[i].v[0].t = 1000 + o1[i] * 10 + r1[i]; }   // marca
+      uint8_t l2[3], q2[3], o2[3], r2[3];
+      uint8_t k2 = sortear(l2, q2);
+      ordenarGraficos(l2, k2, DUR, ix);
+      for (int i = 0; i < k2; i++) { o2[i] = l2[ix[i]]; r2[i] = q2[ix[i]]; }
+      nov = reordenarGraficos(g, nG, o2, r2, k2);
       CONFERE(nG == k2);
       for (int i = 0; i < k2; i++) {
-        CONFERE(g[i].per == o2[i]);
-        bool estava = m1 & (1 << o2[i]);
+        CONFERE(g[i].per == o2[i] && g[i].par == r2[i]);
+        bool estava = false; for (int j = 0; j < k1; j++) if (o1[j] == o2[i] && r1[j] == r2[i]) estava = true;
         CONFERE(((nov >> i) & 1) == !estava);
-        if (estava) CONFERE(g[i].n == 1 + o2[i] && g[i].v[0].t == 1000u + o2[i] && !g[i].precisa);
+        if (estava) CONFERE(g[i].n == 1 + o2[i] && g[i].v[0].t == 1000u + o2[i] * 10 + r2[i] && !g[i].precisa);
         else CONFERE(g[i].n == 0 && g[i].precisa);
       }
       for (int i = k2; i < MAX_GRAF; i++) CONFERE(g[i].per == GRAF_VAZIO && g[i].n == 0);
