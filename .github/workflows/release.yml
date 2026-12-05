@@ -1,8 +1,11 @@
 # Publica uma versão do BTC Clock: pelo botão "Run workflow" (aba Actions, informando a versão; o workflow
 # cria a tag) ou quando uma tag vX.Y.Z é enviada.
-#  1. compila com o ambiente fixado (build/compilar.sh)
-#  2. confere a versão escrita no .bin e, se houver, o MD5 esperado (firmware/md5_esperado.txt)
-#  3. assina o manifest.txt com o segredo BTC_CLOCK_CHAVE e confere com a chave pública do repositório
+#  1. compila com o ambiente fixado (build/compilar.sh), nas duas variantes (0.7.9): desenvolvimento
+#     (BTC_Clock_X.bin) e produção (BTC_Clock_X_P.bin, sem o Diagnóstico)
+#  2. confere a versão escrita em cada .bin ("BTC Clock X" / "BTC Clock X P") e, se houver, o MD5 esperado
+#     (firmware/md5_esperado.txt: linhas "X <md5>" e "XP <md5>")
+#  3. assina manifest.txt (desenvolvimento) e manifest_p.txt (produção) com o segredo BTC_CLOCK_CHAVE e
+#     confere com a chave pública do repositório. A produção usa sempre o canal estável.
 #  4. cria a release vX.Y.Z como PRÉ-RELEASE (o relógio no canal estável ainda não a vê)
 #     e refaz a release "teste" (canal de teste) com os mesmos arquivos
 # Para liberar no canal estável: na página da release, desmarcar "Set as a pre-release" e marcar "Set as the latest release".
@@ -58,27 +61,32 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/amb
-          key: amb-cli1.1.1-esp8266-3.1.2-tft2.5.43-v1
+          key: amb-cli1.1.1-esp8266-3.1.2-v2
 
-      - name: Compilar
-        run: bash build/compilar.sh ~/amb firmware/BTC_Clock out all
+      - name: Compilar (desenvolvimento e produção)
+        run: |
+          bash build/compilar.sh ~/amb firmware/BTC_Clock out all dev
+          bash build/compilar.sh ~/amb firmware/BTC_Clock out_p all prod
 
       - name: Conferir versão e MD5
         run: |
           VER="${{ steps.v.outputs.ver }}"
-          BIN=out/BTC_Clock.ino.bin
-          python3 -c "import sys; b=open('$BIN','rb').read(); sys.exit(0 if b[0]==0xE9 and b'BTC Clock $VER\0' in b else 1)" \
-            || { echo "O .bin não contém 'BTC Clock $VER'"; exit 1; }
-          MD5=$(md5sum "$BIN" | cut -d' ' -f1)
-          echo "MD5 do build: $MD5"
-          ESP=$(grep -E "^$VER " firmware/md5_esperado.txt 2>/dev/null | awk '{print $2}' || true)
-          if [ -n "$ESP" ]; then
-            [ "$ESP" = "$MD5" ] || { echo "MD5 diferente do esperado ($ESP)"; exit 1; }
-            echo "MD5 confere com o esperado."
-          else
-            echo "::warning::Sem MD5 esperado para $VER em firmware/md5_esperado.txt"
-          fi
-          cp "$BIN" "out/BTC_Clock_$VER.bin"
+          conferir() {   # <bin> <texto da versão> <chave no md5_esperado> <nome final>
+            python3 -c "import sys; b=open('$1','rb').read(); sys.exit(0 if b[0]==0xE9 and b'$2\0' in b else 1)" \
+              || { echo "$1 não contém '$2'"; exit 1; }
+            MD5=$(md5sum "$1" | cut -d' ' -f1)
+            echo "MD5 de $4: $MD5"
+            ESP=$(grep -E "^$3 " firmware/md5_esperado.txt 2>/dev/null | awk '{print $2}' || true)
+            if [ -n "$ESP" ]; then
+              [ "$ESP" = "$MD5" ] || { echo "MD5 de $4 diferente do esperado ($ESP)"; exit 1; }
+              echo "MD5 de $4 confere com o esperado."
+            else
+              echo "::warning::Sem MD5 esperado para $3 em firmware/md5_esperado.txt"
+            fi
+            cp "$1" "out/$4"
+          }
+          conferir out/BTC_Clock.ino.bin "BTC Clock $VER" "$VER" "BTC_Clock_$VER.bin"
+          conferir out_p/BTC_Clock.ino.bin "BTC Clock $VER P" "${VER}P" "BTC_Clock_${VER}_P.bin"
           git archive --format=zip -o "out/BTC_Clock_${VER}_fonte.zip" HEAD firmware/BTC_Clock
 
       - name: Assinar e conferir o manifesto
@@ -88,10 +96,14 @@ jobs:
         run: |
           VER="${{ steps.v.outputs.ver }}"
           [ -n "$BTC_CLOCK_CHAVE" ] || { echo "Segredo BTC_CLOCK_CHAVE ausente"; exit 1; }
-          python3 ferramentas/assinar.py "out/BTC_Clock_$VER.bin" --versao "$VER" \
-            --arquivo "BTC_Clock_$VER.bin" --notas "$NOTAS" -o out/manifest.txt
-          python3 ferramentas/assinar.py --conferir out/manifest.txt \
-            --publica ferramentas/chave_publica.pem --bin "out/BTC_Clock_$VER.bin"
+          for V in "" "_P"; do
+            M=out/manifest$(echo "$V" | tr 'P' 'p').txt
+            python3 ferramentas/assinar.py "out/BTC_Clock_$VER$V.bin" --versao "$VER" \
+              --arquivo "BTC_Clock_$VER$V.bin" --notas "$NOTAS" -o "$M"
+            python3 ferramentas/assinar.py --conferir "$M" \
+              --publica ferramentas/chave_publica.pem --bin "out/BTC_Clock_$VER$V.bin"
+          done
+          ls -l out/manifest.txt out/manifest_p.txt
 
       - name: Publicar (pré-release) e canal de teste
         env:
@@ -99,7 +111,7 @@ jobs:
           NOTAS: ${{ steps.v.outputs.notas }}
         run: |
           VER="${{ steps.v.outputs.ver }}"
-          ARQS="out/BTC_Clock_$VER.bin out/BTC_Clock_${VER}_fonte.zip out/manifest.txt"
+          ARQS="out/BTC_Clock_$VER.bin out/BTC_Clock_${VER}_P.bin out/BTC_Clock_${VER}_fonte.zip out/manifest.txt out/manifest_p.txt"
           # com o botão, a tag vX.Y.Z é criada aqui, no commit compilado
           gh release create "v$VER" $ARQS --prerelease --target "$GITHUB_SHA" \
             --title "BTC Clock $VER" --notes "$NOTAS"

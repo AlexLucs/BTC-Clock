@@ -16,6 +16,7 @@ static uint32_t agoraParede() { return parede; }
 static AnelTexto<1536> logAnel;
 static std::string saida, prot;
 struct { void sendContent(const char* p, size_t k) { saida.append(p, k); } } server;
+static void webEnviar(const char* p, size_t k) { saida.append(p, k); }   // 0.7.9: o .ino envia por webEnviar desde a 0.7.5
 struct { void textoP(const char*, const char* v) { prot = v; } void fmt(const char*, const char* f, long v) { char b[64]; snprintf(b, 64, f, v); prot = b; } } j;
 static uint32_t desde(uint32_t marca) { uint32_t d = millis() - marca; return d > 0xFFFFFC17UL ? 0 : d; }
 
