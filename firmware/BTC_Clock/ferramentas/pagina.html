@@ -171,7 +171,7 @@ it.ok(r)}rodando=false}
 function rota(u){return u.split('?')[0]}
 // campos numéricos: o pedido sai 1 s depois do último clique ou tecla
 function adiar(f){clearTimeout(adiar[f.name]);adiar[f.name]=setTimeout(f,1000)}
-async function st(){try{const r=await buscar('/api/status',null,'st');if(!r||!r.ok)return;const j=await r.json();
+async function st(){const sq=telasSeq;try{const r=await buscar('/api/status',null,'st');if(!r||!r.ok)return;const j=await r.json();
 tabela('st',S,j);tabela('dg2',D,j);$('ver').textContent=String(j.versao).replace('BTC Clock ','');
 $('cfg').textContent=j.cfg;$('cfg').className=j.cfg_igual?'ok':'ruim';$('bs').className=j.cfg_igual?'':'destaque';
 $('wc').textContent=j.wifi_cfg;$('wt').textContent=j.wifi_troca||'';$('wtl').style.display=j.wifi_troca?'':'none';$('pi').textContent=j.protecao;
@@ -182,8 +182,11 @@ $('brl').textContent=j.cpu_mhz>80?'A 160 MHz o brilho vai até 50% (agora: '+j.b
 if(preencher){preencher=false;const v={br:j.brilho,brv:j.brilho,dp:j.dur_principal,dg:j.dur_grafico,pm:j.prot_min,cpu:j.cpu_mhz,sw:j.ws_pref,sh:j.hist_pref,atc:j.atu_teste?'teste':'estavel'};
 for(const k in v)$(k).value=v[k];$('lp').checked=!!j.liga_principal;vdSel=j.var_dia_liga?1:0;itSel=j.intercalar?1:0;$('lg').checked=!!j.liga_grafico;pintar();$('pl').checked=!!j.prot_liga;
 $('atl').checked=!!j.atu_liga;$('ata').checked=!!j.atu_auto;dnsMostrar(j.dns_ip)}
-if(j.princ!==undefined){const p=String(j.princ).split(',').filter(x=>x),g=String(j.graf).split(',').filter(x=>x).map(x=>{const[a,b]=x.split(':');return{p:a,s:b}});
-if(p.join()!==princ.join()||JSON.stringify(g)!==JSON.stringify(graf)){princ=p;graf=g;pintar()}}
+// 0.7.8: telas só vêm do status se nenhuma mudança estiver pendente nem tiver sido feita depois que
+// este pedido foi feito (senão um status antigo desfazia a escolha por alguns segundos). Os gráficos
+// são comparados como conjunto: o firmware os devolve na ordem da tela e a página mantém a do usuário.
+if(j.princ!==undefined&&!telasPend&&sq===telasSeq){const p=String(j.princ).split(',').filter(x=>x),g=String(j.graf).split(',').filter(x=>x).map(x=>{const[a,b]=x.split(':');return{p:a,s:b}});
+if(p.join()!==princ.join()||chG(g)!==chG(graf)){princ=p;graf=g;pintar()}}
 atualizacao(j);
 if(j.ws_uso!==undefined){marcar('sw',SW,j.ws_pref,j.ws_uso,j.ws_volta_min);marcar('sh',SH,j.hist_pref,j.hist_uso,j.hist_volta_min)}}catch(e){}}
 function aviso(t,ok){$('msg').textContent=t?' '+t:'';$('msg').className=ok?'ok':'ruim';clearTimeout(aviso.t);if(ok&&t)aviso.t=setTimeout(()=>$('msg').textContent='',4000)}
@@ -197,7 +200,10 @@ function brilhoNum(){if(faixa('brv',1,100,'Brilho')){$('br').value=$('brv').valu
 // 0.7.7: telas. Principal: até 3 pares (rótulos); gráficos: até 3 linhas (período + par). Até 3 pares
 // diferentes somando tudo. Cada mudança manda a lista inteira (/api/principal ou /api/graficos).
 const PARES=['BTCBRL','BTCUSDT','ETHBRL','XRPBRL'];
-let princ=['BTCBRL'],graf=[{p:'1d',s:'BTCBRL'}],vdSel=0,itSel=0;
+let princ=['BTCBRL'],graf=[{p:'1d',s:'BTCBRL'}],vdSel=0,itSel=0,telasPend=0,telasSeq=0;
+function chG(g){return g.map(x=>x.p+':'+x.s).sort().join()}
+// 0.7.8: mudança de telas: marca a mudança antes de pintar e só libera o status depois da resposta
+async function telas(u){telasSeq++;telasPend++;try{await cmd(u)}finally{telasPend--}}
 function rotPar(s){const m=s.match(/^(.+?)(FDUSD|USDT|USDC|BRL|EUR|USD|BTC|ETH|BNB|TRY)$/);return m?m[1]+'/'+m[2]:s}
 function base(s){return rotPar(s).split('/')[0]}
 function logo(s){return '<span class="lgo">'+esc(s[0])+'</span>'}
@@ -237,10 +243,10 @@ if(!PARES.includes(s)&&!emUso().includes(s)){aviso('conferindo '+s+' na Binance�
 return s}
 function recusa(t){pintar();dica(t)}
 function limite(p,g){if(new Set([...p,...g.map(x=>x.s)]).size>3){recusa('No máximo 3 pares diferentes somando a Principal e os gráficos.');return false}return true}
-function enviarP(p){if(!limite(p,graf))return;princ=p;pintar();cmd('/api/principal?pares='+p.join(','))}
+function enviarP(p){if(!limite(p,graf))return;princ=p;pintar();telas('/api/principal?pares='+p.join(','))}
 function enviarG(g){if(!limite(princ,g))return;
 if(new Set(g.map(x=>x.p+':'+x.s)).size<g.length)return recusa('Esse gráfico já existe (mesmo período e mesmo par).');
-graf=g;pintar();cmd('/api/graficos?g='+g.map(x=>x.p+':'+x.s).join(','))}
+graf=g;pintar();telas('/api/graficos?g='+g.map(x=>x.p+':'+x.s).join(','))}
 async function princMais(el){const s=await escolherPar(el.value);if(!s)return pintar();if(princ.includes(s))return recusa('Esse par já está na Principal.');enviarP([...princ,s])}
 function princTirar(i){enviarP(princ.filter((_,k)=>k!==i))}
 async function grafMuda(i,c,el){const g=graf.map(x=>({...x}));if(c==='p')g[i].p=el.value;else{const s=await escolherPar(el.value);if(!s)return pintar();g[i].s=s}enviarG(g)}

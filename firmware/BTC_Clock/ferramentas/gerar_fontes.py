@@ -107,12 +107,16 @@ def acrescentar_faces(pastas):
     bold, xbold = achar_fonte(pastas, "Bold"), achar_fonte(pastas, "ExtraBold")
     TAMANHOS_PRECO = sorted({tamanho_preco(bold, m) for m in MODELOS_PRECO}, reverse=True)
     TAMANHOS_VAR = sorted({tamanho_var(xbold, m) for m in MODELOS_VAR}, reverse=True)
+    # 0.7.8: só o maior tamanho de cada lista é gravado; os outros são faces derivadas dele (a tela
+    # reduz a tinta por média de área ao desenhar), com o tamanho nominal guardado para os espaços.
     for t in TAMANHOS_PRECO:
-        FACES.append((f"PR{t}", "Bold", t, DIGITOS + ".,"))   # 0.7.6: vírgula das casas decimais
-        FACES.append((f"PRs{t}", "Bold", max(8, round(t * 0.40)), PREFIXOS))
+        m = TAMANHOS_PRECO[0]
+        FACES.append((f"PR{t}", "Bold", t, DIGITOS + ".,", None if t == m else ("PR%d" % m, t, m)))
+        FACES.append((f"PRs{t}", "Bold", max(8, round(t * 0.40)), PREFIXOS, None if t == m else ("PRs%d" % m, t, m)))
     for t in TAMANHOS_VAR:
-        FACES.append((f"VA{t}", "ExtraBold", t, DIGITOS + ","))
-        FACES.append((f"VAs{t}", "ExtraBold", max(8, round(t * 0.45)), "+-%"))
+        m = TAMANHOS_VAR[0]
+        FACES.append((f"VA{t}", "ExtraBold", t, DIGITOS + ",", None if t == m else ("VA%d" % m, t, m)))
+        FACES.append((f"VAs{t}", "ExtraBold", max(8, round(t * 0.45)), "+-%", None if t == m else ("VAs%d" % m, t, m)))
     print(f"tamanhos: preço {TAMANHOS_PRECO} (5, 6, 7 dígitos); variação {TAMANHOS_VAR} (1, 2, 3 dígitos)")
 
 
@@ -177,7 +181,24 @@ def main():
               "#pragma once", '#include "fonte_tipos.h"', ""]
     total = 0
     resumo = []
-    for nome, peso, tam, chars in FACES:
+    escalas = []                                     # 0.7.8: (num, den) das faces derivadas; índice 0 = nenhuma
+    for f in FACES:
+        if len(f) > 4 and f[4] and (f[4][1], f[4][2]) not in escalas:
+            escalas.append((f[4][1], f[4][2]))
+    linhas.append("static const uint8_t ESCALAS[][2] PROGMEM = {{1, 1}"
+                  + "".join(f", {{{a}, {b}}}" for a, b in escalas) + "};")
+    linhas.append("")
+    ngl = {}
+    for face in FACES:
+        nome, peso, tam, chars = face[:4]
+        der = face[4] if len(face) > 4 else None
+        if der:
+            o, a_, b_ = der
+            linhas.append(f"static const Face F_{nome} = {{G_{o}, D_{o}, {ngl[o]}, {tam}, {escalas.index((a_, b_)) + 1}}};"
+                          f"   // {o} × {a_}/{b_}")
+            linhas.append("")
+            resumo.append(f"{nome:7} {peso:9} {tam:3}px  = {o} × {a_}/{b_}")
+            continue
         fonte = ImageFont.truetype(achar_fonte(pastas, peso), tam)
         chars = "".join(sorted(set(chars), key=ord))
         dados = bytearray()
@@ -200,7 +221,8 @@ def main():
         for i in range(0, len(dados), 24):
             linhas.append("  " + ",".join(str(x) for x in dados[i:i + 24]) + ",")
         linhas.append("};")
-        linhas.append(f"static const Face F_{nome} = {{G_{nome}, D_{nome}, {len(chars)}, {tam}}};")
+        linhas.append(f"static const Face F_{nome} = {{G_{nome}, D_{nome}, {len(chars)}, {tam}, 0}};")
+        ngl[nome] = len(chars)
         linhas.append("")
         tam_bytes = len(dados) + len(chars) * 10
         total += tam_bytes

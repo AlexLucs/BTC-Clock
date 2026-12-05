@@ -1,5 +1,5 @@
 """Servidores TLS 1.2 locais para o teste_tls.cpp (só biblioteca padrão + openssl na linha de comando).
-9441: X25519; 9442: P-256; 9443: só AES-CBC; 9444: cadeia de 3 certificados (~3,7 KB, como a Binance).
+9441: P-256 (0.7.8; era X25519); 9446: só X25519 (recusa); 9442: P-256; 9443: só AES-CBC; 9444: cadeia de 3 certificados (~3,7 KB, como a Binance).
 O OpenSSL respeita o MFLN pedido pela BearSSL (a Binance não): "GET /grande" manda o
 cabeçalho de um registro de 9000 B direto no socket, como faria um servidor que ignora o MFLN.
 GET /<n> devolve n bytes 'abc...' com keep-alive; cada resposta vai num registro TLS só (como a Binance)."""
@@ -65,10 +65,11 @@ def servidor(porta, curva=None, cifras="ECDHE-RSA-AES128-GCM-SHA256", cert="c.pe
             threading.Thread(target=atender, args=(t,), daemon=True).start()
     threading.Thread(target=laco, daemon=True).start()
 
-servidor(9441, "X25519")
+servidor(9441, "prime256v1")             # 0.7.8: o cliente só oferece P-256
 servidor(9442, "prime256v1")
 servidor(9443, None, "ECDHE-RSA-AES128-SHA256:AES128-SHA")
-servidor(9444, "X25519", cert="cadeia.pem", chave="folha.key")
-servidor(9445, "X25519", cert="cadeia_gh.pem", chave="gh.key")
+servidor(9444, "prime256v1", cert="cadeia.pem", chave="folha.key")
+servidor(9445, "prime256v1", cert="cadeia_gh.pem", chave="gh.key")
+servidor(9446, "X25519")                 # 0.7.8: só X25519 → o cliente deve recusar sem travar
 print("pronto", flush=True)
 threading.Event().wait()
