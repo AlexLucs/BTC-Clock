@@ -8,7 +8,7 @@ então só quem gera precisa delas):
   - gzip pelo zopfli (pip install zopfli), compatível com qualquer navegador.
 Sem elas, minificação leve (espaços no início das linhas) e gzip -9, como até a 0.7.5.
 --leve força o caminho antigo.
-0.7.9: a pagina.html sai em duas variantes no mesmo pagina.h, sob #if PRODUCAO: a de produção sem os trechos
+0.7.9: a pagina.html sai em duas variantes no mesmo pagina.h, sob #if ESTAVEL: a Estável sem os trechos
 entre <!--diag--> e <!--/diag--> (HTML) e entre /*diag*/ e /*fim*/ (JS); a de desenvolvimento só sem as marcas."""
 import gzip, os, re, shutil, subprocess, sys, tempfile
 
@@ -17,9 +17,9 @@ saida = os.path.join(aqui, "..", "pagina.h")
 leve = "--leve" in sys.argv
 
 
-def variante(html, producao):
-    """0.7.9: tira o diagnóstico (produção) ou só as marcas (desenvolvimento)."""
-    if producao:
+def variante(html, estavel):
+    """0.7.9: tira o diagnóstico (Estável) ou só as marcas (Desenvolvimento)."""
+    if estavel:
         html = re.sub(r"<!--diag-->.*?<!--/diag-->", "", html, flags=re.S)
         html = re.sub(r"/\*diag\*/.*?/\*fim\*/", "", html, flags=re.S)
     else:
@@ -55,11 +55,11 @@ def comprimir(dados):
 
 partes = ["// Gerado por ferramentas/gerar_pagina.py a partir de ferramentas/pagina*.html. Não editar.\n#pragma once\n"]
 VARIANTES = (("pagina.html", "PAGINA_GZ", False), ("pagina.html", "PAGINA_GZ", True), ("pagina_ota.html", "PAGINA_OTA_GZ", None))
-for arquivo, nome, producao in VARIANTES:
+for arquivo, nome, estavel in VARIANTES:
     origem = os.path.join(aqui, arquivo)
     texto = open(origem, encoding="utf-8").read()
-    if producao is not None:
-        texto = variante(texto, producao)
+    if estavel is not None:
+        texto = variante(texto, estavel)
     with tempfile.TemporaryDirectory() as t:
         caminho = os.path.join(t, arquivo)
         with open(caminho, "w", encoding="utf-8", newline="\n") as f:
@@ -72,9 +72,9 @@ for arquivo, nome, producao in VARIANTES:
         modo = "leve"
     dados, como = comprimir(html.encode("utf-8"))
     linhas = [", ".join(f"0x{b:02x}" for b in dados[i:i + 16]) for i in range(0, len(dados), 16)]
-    rot = arquivo + ("" if producao is None else " (produção)" if producao else " (desenvolvimento)")
-    abre = "" if producao is None else "#if PRODUCAO\n" if producao else "#if !PRODUCAO\n"
-    fecha = "#endif\n" if producao is not None else ""
+    rot = arquivo + ("" if estavel is None else " (Estável)" if estavel else " (Desenvolvimento)")
+    abre = "" if estavel is None else "#if ESTAVEL\n" if estavel else "#if !ESTAVEL\n"
+    fecha = "#endif\n" if estavel is not None else ""
     partes.append(f"{abre}// {rot}: {len(html.encode())} B de HTML ({modo}) -> {len(dados)} B ({como})\n"
                   f"static const uint8_t {nome}[] PROGMEM = {{\n  " + ",\n  ".join(linhas) + f"\n}};\n{fecha}")
     print(f"{rot}: {len(html.encode())} B ({modo}) -> {len(dados)} B ({como})")

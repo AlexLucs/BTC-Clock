@@ -105,9 +105,9 @@ select.mais{border-style:dashed;border-radius:16px;color:#aaa}
 <div class="linha"><span class="rot">Situação</span><span id="ats">…</span></div>
 <div class="dica" id="atu"></div><div class="dica ruim" id="ate"></div><div class="dica" id="ati"></div>
 <div class="linha"><button id="atv" onclick="verificar()">Verificar agora</button>
-<!--diag--><span class="rot">Canal</span><select id="atc" onchange="cmd('/api/atualizacao?canal='+this.value)"><option value="estavel">Estável</option><option value="teste">Teste</option></select><!--/diag--></div>
-<div class="linha"><span class="rot">Variante</span><span id="atvn"></span><button id="atvb" onclick="trocarVariante()"></button></div>
-<div class="dica">Produção: sem o Diagnóstico, log só de eventos, canal estável. A configuração salva vale nas duas.</div>
+</div>
+<div class="linha"><span class="rot">Variante</span><span id="atvn"></span><!--diag--><button id="atvb" onclick="trocarVariante()">Passar à Estável</button><!--/diag--></div>
+<div class="dica" title="Estável: sem o Diagnóstico, log só de eventos; recebe a versão marcada como latest no GitHub. Desenvolvimento: tudo; recebe a release teste. A configuração salva vale nas duas.">Estável: sem o Diagnóstico; recebe a versão latest. Voltar ao Desenvolvimento: Atualizar firmware com o arquivo _dev.bin.</div>
 <div class="linha"><label><input type="checkbox" id="atl" onchange="verifLiga(this)"> Verificar atualizações (uma vez por dia)</label></div>
 <div class="linha"><label><input type="checkbox" id="ata" onchange="cmd('/api/atualizacao?auto='+(this.checked?1:0))"> Atualização automática</label><span class="dica">versão nova instalada sozinha entre 02:00 e 05:00</span></div>
 <div class="dica">Conferida pela assinatura (chave <span id="atk"></span>); salve para manter as opções.</div></section>
@@ -159,21 +159,31 @@ let preencher=true;
 // 0.6.7: um pedido por vez (fila única). Comandos passam na frente das consultas; um comando para a
 // mesma rota substitui o que ainda não saiu (cada um leva o estado inteiro). Prazo de 10 s; com 503
 // (relógio com pouca memória) tenta de novo uma vez, 1 s depois.
-const fila=[];let rodando=false;
+// 0.8.0: o status só escreve nos controles quando nenhuma mudança feita na página está pendente: nenhum
+// comando na fila ou a caminho, nenhum campo esperando o envio de 1 s e nenhum clique/tecla desde que o
+// pedido do status saiu. Senão um status antigo sobrescrevia o que a pessoa acabou de mudar (e o envio
+// atrasado mandava o valor sobrescrito). Vale para a página toda; substitui o controle só das telas (0.7.8).
+const fila=[];let rodando=false,mud=0,pendCmd=0;
+document.addEventListener('input',()=>mud++,true);document.addEventListener('change',()=>mud++,true);
+const esperando=new Set();   // campos com envio adiado
+function quieta(){return !pendCmd&&!esperando.size}
 function buscar(u,op,chave,cmd){return new Promise(ok=>{const it={u,op,chave,cmd,ok};
 const i=chave?fila.findIndex(x=>x.chave===chave):-1;
-if(i>=0){fila[i].ok(null);fila[i]=it}else if(cmd){const k=fila.findIndex(x=>!x.cmd);if(k<0)fila.push(it);else fila.splice(k,0,it)}else fila.push(it);
+if(cmd)pendCmd++;
+if(i>=0){if(fila[i].cmd)pendCmd--;fila[i].ok(null);fila[i]=it}else if(cmd){const k=fila.findIndex(x=>!x.cmd);if(k<0)fila.push(it);else fila.splice(k,0,it)}else fila.push(it);
 rodar()})}
 async function rodar(){if(rodando)return;rodando=true;
-while(fila.length){const it=fila.shift();let r=null;
+while(fila.length){const it=fila.shift();let r=null;const m0=mud,q0=quieta();
 for(let n=0;n<2;n++){const c=new AbortController();const t=setTimeout(()=>c.abort(),10000);
 try{r=await fetch(it.u,Object.assign({signal:c.signal},it.op))}catch(e){r=null}finally{clearTimeout(t)}
 if(!r||r.status!==503||n)break;await new Promise(f=>setTimeout(f,1000))}
+if(it.cmd)pendCmd--;
+if(r&&it.chave==='st')r.limpo=q0&&quieta()&&m0===mud;   // o status reflete tudo o que a página mudou
 it.ok(r)}rodando=false}
 function rota(u){return u.split('?')[0]}
 // campos numéricos: o pedido sai 1 s depois do último clique ou tecla
-function adiar(f){clearTimeout(adiar[f.name]);adiar[f.name]=setTimeout(f,1000)}
-async function st(){const sq=telasSeq;try{const r=await buscar('/api/status',null,'st');if(!r||!r.ok)return;const j=await r.json();
+function adiar(f){clearTimeout(adiar[f.name]);esperando.add(f.name);adiar[f.name]=setTimeout(()=>{esperando.delete(f.name);f()},1000)}
+async function st(){try{const r=await buscar('/api/status',null,'st');if(!r||!r.ok)return;const limpo=!!r.limpo;const j=await r.json();
 tabela('st',S,j);/*diag*/tabela('dg2',D,j);/*fim*/$('ver').textContent=String(j.versao).replace('BTC Clock ','');
 $('cfg').textContent=j.cfg;$('cfg').className=j.cfg_igual?'ok':'ruim';$('bs').className=j.cfg_igual?'':'destaque';
 $('wc').textContent=j.wifi_cfg;$('wt').textContent=j.wifi_troca||'';$('wtl').style.display=j.wifi_troca?'':'none';$('pi').textContent=j.protecao;
@@ -181,13 +191,12 @@ $('wc').textContent=j.wifi_cfg;$('wt').textContent=j.wifi_troca||'';$('wtl').sty
 $('brl').textContent=j.cpu_mhz>80?'A 160 MHz o brilho vai até 50% (agora: '+j.brilho_ef+'%).':'';
 // Os controles só são preenchidos ao abrir a página e depois de uma mudança: a atualização
 // do status a cada 3 s não mexe no que está sendo digitado.
-if(preencher){preencher=false;const v={br:j.brilho,brv:j.brilho,dp:j.dur_principal,dg:j.dur_grafico,pm:j.prot_min,cpu:j.cpu_mhz,sw:j.ws_pref,sh:j.hist_pref,atc:j.atu_teste?'teste':'estavel'};
+if(preencher&&limpo){preencher=false;const v={br:j.brilho,brv:j.brilho,dp:j.dur_principal,dg:j.dur_grafico,pm:j.prot_min,cpu:j.cpu_mhz,sw:j.ws_pref,sh:j.hist_pref};
 for(const k in v)if($(k))$(k).value=v[k];$('lp').checked=!!j.liga_principal;vdSel=j.var_dia_liga?1:0;itSel=j.intercalar?1:0;$('lg').checked=!!j.liga_grafico;pintar();$('pl').checked=!!j.prot_liga;
 $('atl').checked=!!j.atu_liga;$('ata').checked=!!j.atu_auto;dnsMostrar(j.dns_ip)}
-// 0.7.8: telas só vêm do status se nenhuma mudança estiver pendente nem tiver sido feita depois que
-// este pedido foi feito (senão um status antigo desfazia a escolha por alguns segundos). Os gráficos
-// são comparados como conjunto: o firmware os devolve na ordem da tela e a página mantém a do usuário.
-if(j.princ!==undefined&&!telasPend&&sq===telasSeq){const p=String(j.princ).split(',').filter(x=>x),g=String(j.graf).split(',').filter(x=>x).map(x=>{const[a,b]=x.split(':');return{p:a,s:b}});
+// Telas pela mesma regra (limpo). Os gráficos são comparados como conjunto: o firmware os devolve na
+// ordem da tela e a página mantém a do usuário.
+if(j.princ!==undefined&&limpo){const p=String(j.princ).split(',').filter(x=>x),g=String(j.graf).split(',').filter(x=>x).map(x=>{const[a,b]=x.split(':');return{p:a,s:b}});
 if(p.join()!==princ.join()||chG(g)!==chG(graf)){princ=p;graf=g;pintar()}}
 atualizacao(j);
 if(j.ws_uso!==undefined){marcar('sw',SW,j.ws_pref,j.ws_uso,j.ws_volta_min);marcar('sh',SH,j.hist_pref,j.hist_uso,j.hist_volta_min)}}catch(e){}}
@@ -202,10 +211,9 @@ function brilhoNum(){if(faixa('brv',1,100,'Brilho')){$('br').value=$('brv').valu
 // 0.7.7: telas. Principal: até 3 pares (rótulos); gráficos: até 3 linhas (período + par). Até 3 pares
 // diferentes somando tudo. Cada mudança manda a lista inteira (/api/principal ou /api/graficos).
 const PARES=['BTCBRL','BTCUSDT','ETHBRL','XRPBRL'];
-let princ=['BTCBRL'],graf=[{p:'1d',s:'BTCBRL'}],vdSel=0,itSel=0,telasPend=0,telasSeq=0;
+let princ=['BTCBRL'],graf=[{p:'1d',s:'BTCBRL'}],vdSel=0,itSel=0;
 function chG(g){return g.map(x=>x.p+':'+x.s).sort().join()}
-// 0.7.8: mudança de telas: marca a mudança antes de pintar e só libera o status depois da resposta
-async function telas(u){telasSeq++;telasPend++;try{await cmd(u)}finally{telasPend--}}
+
 function rotPar(s){const m=s.match(/^(.+?)(FDUSD|USDT|USDC|BRL|EUR|USD|BTC|ETH|BNB|TRY)$/);return m?m[1]+'/'+m[2]:s}
 function base(s){return rotPar(s).split('/')[0]}
 function logo(s){return '<span class="lgo">'+esc(s[0])+'</span>'}
@@ -245,10 +253,10 @@ if(!PARES.includes(s)&&!emUso().includes(s)){aviso('conferindo '+s+' na Binance�
 return s}
 function recusa(t){pintar();dica(t)}
 function limite(p,g){if(new Set([...p,...g.map(x=>x.s)]).size>3){recusa('No máximo 3 pares diferentes somando a Principal e os gráficos.');return false}return true}
-function enviarP(p){if(!limite(p,graf))return;princ=p;pintar();telas('/api/principal?pares='+p.join(','))}
+function enviarP(p){if(!limite(p,graf))return;princ=p;pintar();cmd('/api/principal?pares='+p.join(','))}
 function enviarG(g){if(!limite(princ,g))return;
 if(new Set(g.map(x=>x.p+':'+x.s)).size<g.length)return recusa('Esse gráfico já existe (mesmo período e mesmo par).');
-graf=g;pintar();telas('/api/graficos?g='+g.map(x=>x.p+':'+x.s).join(','))}
+graf=g;pintar();cmd('/api/graficos?g='+g.map(x=>x.p+':'+x.s).join(','))}
 async function princMais(el){const s=await escolherPar(el.value);if(!s)return pintar();if(princ.includes(s))return recusa('Esse par já está na Principal.');enviarP([...princ,s])}
 function princTirar(i){enviarP(princ.filter((_,k)=>k!==i))}
 async function grafMuda(i,c,el){const g=graf.map(x=>({...x}));if(c==='p')g[i].p=el.value;else{const s=await escolherPar(el.value);if(!s)return pintar();g[i].s=s}enviarG(g)}
@@ -261,9 +269,9 @@ cmd('/api/protecao?liga='+($('pl').checked?1:0)+'&min='+$('pm').value)}
 // 0.7.2: atualizações. A versão nova fica no topo (junto de Salvar) sempre que já tiver sido detectada.
 const REL='https://github.com/AlexLucs/BTC-Clock/releases';
 function atualizacao(j){$('atk').textContent=j.atu_chave||'';
-$('atvn').textContent=j.producao?'produção':'desenvolvimento';$('atvb').textContent='Instalar a de '+(j.producao?'desenvolvimento':'produção');
+$('atvn').textContent=j.estavel?'Estável':'Desenvolvimento';
 const nova=j.atu_estado==='nova',url=REL+'/tag/'+(j.atu_teste?'teste':'v'+j.atu_versao);
-let s;if(j.atu_verificando)s='verificando…';else if(nova)s='<b>versão '+esc(j.atu_versao)+' disponível</b>'+(j.atu_teste?' (canal de teste)':'');
+let s;if(j.atu_verificando)s='verificando…';else if(nova)s='<b>versão '+esc(j.atu_versao)+' disponível</b>';
 else if(j.atu_estado==='em_dia')s='<span class="ok">em dia</span>';else if(j.atu_estado==='erro')s='<span class="ruim">a verificação falhou</span>';else s='ainda não verificado';
 $('ats').innerHTML=s;$('atv').disabled=!!j.atu_verificando;
 let d=[];if(j.atu_ultima)d.push('última: '+esc(j.atu_ultima));d.push('próxima: '+esc(j.atu_proxima||'-'));
@@ -276,12 +284,13 @@ b.innerHTML='Versão nova: <b>'+esc(j.atu_versao)+'</b>'+(j.atu_notas?' — '+es
 (j.atu_cabe?'':'<span class="dica">Maior que o espaço da OTA: grave antes o Atualizador.</span>')}
 // 0.7.4: instalação pelo GitHub. O relógio reinicia em modo atualização (sem página) e volta com a versão nova.
 let instalando=false;
-// 0.7.9: troca de variante: a mesma versão (ou mais nova) na outra variante, pelo mesmo caminho da instalação
-function trocarVariante(){const p=$('atvn').textContent==='produção';instalar((p?'de desenvolvimento':'de produção'),1)}
-async function instalar(v,variante){if(!confirm((variante?'Instalar a variante '+v:'Instalar a versão '+v)+'?\n\nO relógio reinicia, baixa e confere a versão nova (cerca de 2 min, sem cotação nem página) e reinicia de novo.\nSe algo falhar, ele volta para a versão atual. Não desligue o relógio da tomada durante a instalação.'))return;
+// 0.8.0: passagem à Estável (só na página do Desenvolvimento): a versão latest, se for a mesma ou mais nova,
+// pelo mesmo caminho da instalação. A volta ao Desenvolvimento é manual (Atualizar firmware com o _dev.bin).
+/*diag*/function trocarVariante(){instalar('Estável',1)}/*fim*/
+async function instalar(v,variante){if(!confirm((variante?'Passar à Estável (a versão marcada como latest no GitHub)? A volta ao Desenvolvimento será manual':'Instalar a versão '+v)+'?\n\nO relógio reinicia, baixa e confere a versão nova (cerca de 2 min, sem cotação nem página) e reinicia de novo.\nSe algo falhar, ele volta para a versão atual. Não desligue o relógio da tomada durante a instalação.'))return;
 parar();const r=await buscar('/api/instalar',{method:'POST',body:new URLSearchParams(variante?{variante:1}:{})},null,1);if(!r||!r.ok){iniciar();return aviso(r?await r.text():'sem resposta do relógio',false)}
 instalando=true;const b=$('atb');b.style.display='';const t0=Date.now(),ver0=$('ver').textContent;
-const passo=async()=>{const s=Math.round((Date.now()-t0)/1000);b.innerHTML='Instalando '+(variante?'a variante ':'')+esc(v)+'… <span class="dica">'+s+' s; a página volta sozinha</span>';
+const passo=async()=>{const s=Math.round((Date.now()-t0)/1000);b.innerHTML='Instalando '+(variante?'a ':'')+esc(v)+'… <span class="dica">'+s+' s; a página volta sozinha</span>';
 if(s>20){try{const c=new AbortController();setTimeout(()=>c.abort(),4000);const q=await fetch('/api/status',{signal:c.signal});
 if(q.ok){const j=await q.json();const nv=String(j.versao).replace('BTC Clock ','');if(nv!==ver0||s>60){location.reload();return}}}catch(e){}}
 if(s>600){b.innerHTML='O relógio não voltou em 10 min. Confira a tela dele.';return}setTimeout(passo,3000)};passo()}

@@ -4,8 +4,9 @@
 #
 # Uso: build/compilar.sh <pasta do ambiente> <pasta do sketch> <pasta de saída> [ssl] [variante]
 #   ssl: "all" (BTC Clock, padrão) ou "basic" (Atualizador)
-#   variante (0.7.9): "dev" (padrão) ou "prod". Na produção o sketch é copiado para <ambiente>/variante_prod/
-#   e as opções do build.opt (no <sketch>.ino.globals.h) trocam UMM_INFO/UMM_STATS_FULL por -DPRODUCAO=1
+#   variante (0.7.9; 0.8.0: nomes): "dev" (Desenvolvimento, padrão) ou "estavel". Na Estável o sketch é copiado
+#   para <ambiente>/variante_estavel/ e as opções do build.opt (no <sketch>.ino.globals.h) trocam
+#   UMM_INFO/UMM_STATS_FULL por -DESTAVEL=1
 #   (o heap volta aos padrões do core). Mesmo caminho sempre: o MD5 continua reproduzível.
 #
 # Ambiente fixado (não mudar sem rever a reprodutibilidade):
@@ -52,23 +53,23 @@ directories:
   user: $AMB/user
 EOF
 
-if [ "$VARIANTE" = "prod" ]; then
+if [ "$VARIANTE" = "estavel" ]; then
   NOME="$(basename "$SKETCH")"
-  rm -rf "$AMB/variante_prod"; mkdir -p "$AMB/variante_prod"
-  cp -r "$SKETCH" "$AMB/variante_prod/$NOME"
-  SKETCH="$AMB/variante_prod/$NOME"
+  rm -rf "$AMB/variante_estavel"; mkdir -p "$AMB/variante_estavel"
+  cp -r "$SKETCH" "$AMB/variante_estavel/$NOME"
+  SKETCH="$AMB/variante_estavel/$NOME"
   G="$SKETCH/$NOME.ino.globals.h"
-  grep -q -- "-DUMM_STATS_FULL=1" "$G" || { echo "build.opt sem UMM_STATS_FULL: variante prod não aplicada"; exit 1; }
-  sed -i -e '/^-DUMM_INFO=1$/d' -e 's/^-DUMM_STATS_FULL=1$/-DPRODUCAO=1/' "$G"
+  grep -q -- "-DUMM_STATS_FULL=1" "$G" || { echo "build.opt sem UMM_STATS_FULL: variante estavel não aplicada"; exit 1; }
+  sed -i -e '/^-DUMM_INFO=1$/d' -e 's/^-DUMM_STATS_FULL=1$/-DESTAVEL=1/' "$G"
 elif [ "$VARIANTE" != "dev" ]; then
-  echo "variante desconhecida: $VARIANTE (dev ou prod)"; exit 1
+  echo "variante desconhecida: $VARIANTE (dev ou estavel)"; exit 1
 fi
 
 FQBN="esp8266com:esp8266:generic:eesz=4M3M,FlashMode=dio,FlashFreq=40,sdk=nonosdk_190703,xtal=80,ip=lm2n,exception=disabled,ssl=$SSL"
 echo "== compilando $(basename "$SKETCH") [$VARIANTE] ($FQBN)"
 "$CLI" --config-file "$AMB/cli.yaml" compile --fqbn "$FQBN" \
   --build-property "build.float=" \
-  --build-path "$AMB/build_$(basename "$SKETCH")$([ "$VARIANTE" = prod ] && echo _prod)" \
+  --build-path "$AMB/build_$(basename "$SKETCH")$([ "$VARIANTE" = estavel ] && echo _estavel)" \
   --output-dir "$SAIDA" "$SKETCH"
 
 BIN="$SAIDA/$(basename "$SKETCH").ino.bin"

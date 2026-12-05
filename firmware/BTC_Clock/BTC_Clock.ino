@@ -22,11 +22,12 @@
 //  conjunto. Tamanho (−25 KB): faces intermediárias do preço e da variação derivadas da maior (tela.cpp reduz
 //  por média de área), driver próprio da tela (lcd.h, sem TFT_eSPI), TLS só com P-256, statusHttp no lugar do
 //  sscanf, sem Serial.
-// 0.7.9: variante de produção (build/compilar.sh ... prod → -DPRODUCAO=1): sem o Diagnóstico (estatísticas, medições,
-//  seções do status e da página), log só de eventos (anel de 384 B), heap com os padrões do core, canal estável
-//  fixo. Manifestos manifest.txt (desenvolvimento) e manifest_p.txt (produção); "Variante" na página troca de uma
-//  para a outra pelo mesmo caminho da atualização (aceita a mesma versão). Nas duas: credenciais de reserva do
-//  Wi-Fi lidas na hora (−196 B de RAM).
+// 0.7.9: variante sem o Diagnóstico (estatísticas, medições, seções do status e da página), log só de eventos
+//  (anel de 384 B), heap com os padrões do core. Credenciais de reserva do Wi-Fi lidas na hora (−196 B de RAM).
+// 0.8.0: variantes e canais unificados: Estável (-DESTAVEL=1, release "latest", manifest.txt, BTC_Clock_x.bin) e
+//  Desenvolvimento (release "teste", manifest_dev.txt, BTC_Clock_x_dev.bin); sem seletor de canal; só o
+//  Desenvolvimento oferece a passagem à Estável. Página: o status não sobrescreve mais controles com mudança
+//  pendente (comando na fila, envio adiado ou clique depois do pedido).
 // 0.7.7: Principal com até 3 pares e gráficos livres (período + par, até 3), rodízio agrupado por par;
 // cotação inicial pelo REST; sonda que se ajusta (20 a 60 s); preço com no mínimo 2 casas; abertura do dia
 // por par; constantes da RAM para a flash.
@@ -148,18 +149,22 @@ size_t umm_get_oom_count(void);            // pedidos de memória recusados
 // Configuração fixa (a página de configuração entra na fase 4)
 // ---------------------------------------------------------------------------
 #define FW_NOME   "BTC Clock"
-#define FW_VERSAO "0.7.9"
-// 0.7.9: variante de produção (-DPRODUCAO=1, pelo build/compilar.sh ... prod): sem o Diagnóstico, log só de
-// eventos, estatísticas vazias (estat.h), página sem as partes de diagnóstico (pagina.h), canal estável fixo.
-// Desenvolvimento e produção usam a MESMA configuração salva: trocar de variante não perde nada.
-#ifndef PRODUCAO
-#define PRODUCAO 0
+#define FW_VERSAO "0.8.0"
+// Variantes (0.7.9; 0.8.0: nomes e canais unificados). Variante = canal de atualização:
+//  - Estável (-DESTAVEL=1, build/compilar.sh ... estavel): sem o Diagnóstico, log só de eventos, estatísticas vazias
+//    (estat.h), página sem as partes de diagnóstico (pagina.h). Atualiza pela release "latest" (manifest.txt).
+//    "BTC Clock 0.8.0" no binário. A volta ao Desenvolvimento é manual (página /update).
+//  - Desenvolvimento: tudo. Atualiza pela release "teste" (manifest_dev.txt). "BTC Clock 0.8.0 dev" no binário.
+//    Pode passar à Estável pela página (Atualizações → Variante).
+// As duas usam a MESMA configuração salva: trocar de variante não perde nada.
+#ifndef ESTAVEL
+#define ESTAVEL 0
 #endif
-#define DIAG (!PRODUCAO)                    // código só do desenvolvimento: if (DIAG) { ... } some na produção
-#if PRODUCAO
-#define FW_VAR " P"                         // "BTC Clock 0.7.9 P" no binário, no status e na página /update
-#else
+#define DIAG (!ESTAVEL)                     // código só do desenvolvimento: if (DIAG) { ... } some na Estável
+#if ESTAVEL
 #define FW_VAR ""
+#else
+#define FW_VAR " dev"                       // "BTC Clock 0.8.0 dev" no binário, no status e na página /update
 #endif
 
 static const char ADMIN_USER[] = "admin";
@@ -320,7 +325,7 @@ esp8266webserver::ESP8266WebServerTemplate<ServidorLimitado> server(80);
 #define WEB_HEAP_MIN  6144                 // abaixo disso a página recebe 503 (exceto reiniciar e /update)
 static uint32_t webCortadas = 0, webRecusas = 0, webRecusaT = 0, webRecusaMs = 0;
 static uint32_t webOutroSite = 0, webOutroSiteMs = 0;   // 0.6.9: pedidos de outro site recusados (403)
-static char     webRota[28] = "", webRotaAnterior[PRODUCAO ? 1 : 28] = "", loopMaxRota[PRODUCAO ? 1 : 28] = "";   // 0.7.9: as 2 últimas só no desenvolvimento   // 0.6.9: rota da volta
+static char     webRota[28] = "", webRotaAnterior[ESTAVEL ? 1 : 28] = "", loopMaxRota[ESTAVEL ? 1 : 28] = "";   // 0.7.9: as 2 últimas só no Desenvolvimento   // 0.6.9: rota da volta
 static uint32_t voltaLongaLogMs = 0;
 // 0.7.5: resposta da página com prazo total (navegador que não lê não segura mais o loop)
 #define WEB_PARTE_MS   1500                // prazo por parte (o core usa 5 s: HTTP_MAX_SEND_WAIT)
@@ -389,11 +394,12 @@ static int16_t  protPasso = -1;           // -1 = parada
 
 // 0.7.2: atualização pelo GitHub (verificação; a instalação entra na 0.7.4)
 static const char GH_HOST[] = "github.com";
-// 0.7.9: cada release tem manifest.txt (desenvolvimento) e manifest_p.txt (produção); o relógio lê o da
-// variante que vai instalar (a própria, ou a outra quando a página pede a troca de variante)
+// 0.8.0: variante = canal. Estável: releases/latest/download/manifest.txt; Desenvolvimento:
+// releases/download/teste/manifest_dev.txt. O relógio lê o da variante que vai instalar (a própria, ou a
+// Estável quando a página do Desenvolvimento pede a troca).
 static const char GH_ESTAVEL[] PROGMEM = "/AlexLucs/BTC-Clock/releases/latest/download/";
 static const char GH_TESTE[] PROGMEM = "/AlexLucs/BTC-Clock/releases/download/teste/";
-static bool atuAlvoP = PRODUCAO;           // 0.7.9: variante a instalar (true = produção)
+static bool atuAlvoEst = ESTAVEL;          // variante a instalar (true = Estável)
 static bool atuTrocaVar = false;           // 0.7.9: este modo atualização troca de variante (aceita a mesma versão)
 static char     ghHostB[64] = "";          // servidor de arquivos (host do Location); um ponteiro fixo
 #define ATU_INTERVALO_S  86400UL           // uma verificação a cada 24 h (Leon)
@@ -403,8 +409,8 @@ static char     ghHostB[64] = "";          // servidor de arquivos (host do Loca
 #define ATU_LOC_MAX      1100              // Location do github.com: até ~940 B (medido em 01/12)
 #define ATU_SALTOS       5
 enum AtuEstado : uint8_t { AT_NUNCA, AT_EM_DIA, AT_NOVA, AT_ERRO };
-static bool     atuLiga = true, atuAuto = false, atuTeste = false;   // configuração (opcoes)
-static bool     atuTesteCfg = false;       // 0.7.9: canal salvo (a produção usa o estável, mas não apaga a escolha)
+static bool     atuLiga = true, atuAuto = false;   // configuração (opcoes)
+static bool     atuTesteCfg = false;       // 0.8.0: opção antiga de canal: guardada como veio (o canal é a variante)
 static bool     atuPendente = false, atuManual = false, atuVerificando = false;
 static AtuEstado atuEstado = AT_NUNCA;
 static uint32_t atuUltimaT = 0;            // última verificação que respondeu (s, relógio de parede; na RTC)
@@ -595,8 +601,8 @@ static char     wsMotivoQueda[48] = "-";
 // ---------------------------------------------------------------------------
 // Linhas de tamanho variável num anel de 1,5 KB (~25 linhas); as mais antigas saem inteiras.
 // (0.4.2: 20 linhas fixas de 144 B = 2.880 B, quase sempre metade vazias)
-// 0.7.9: produção só com eventos (instalação, OTA, senha, rede, modo seguro, vigia, configuração): 384 B
-static AnelTexto<PRODUCAO ? 384 : 1536> logAnel;
+// 0.7.9: a Estável só com eventos (instalação, OTA, senha, rede, modo seguro, vigia, configuração): 384 B
+static AnelTexto<ESTAVEL ? 384 : 1536> logAnel;
 
 static void carimbo(char* out, size_t n) {
   time_t t = time(nullptr);
@@ -614,7 +620,7 @@ static void horaEvento(uint32_t t, uint32_t ms, char* out, size_t n);
 
 // Formatos na flash (PSTR): no ESP8266 um texto literal comum ocupa RAM.
 #define registrar(f, ...) registrarP(PSTR(f), ##__VA_ARGS__)
-// 0.7.9: linha de diagnóstico: some na produção (nem os argumentos são avaliados)
+// 0.7.9: linha de diagnóstico: some na Estável (nem os argumentos são avaliados)
 #define registrarD(f, ...) do { if (DIAG) registrarP(PSTR(f), ##__VA_ARGS__); } while (0)
 // 0.5.9: buffers de texto fora da pilha (estáticos) nas funções que ficam no fundo das chamadas
 // (registrar, falha, histórico, WebSocket, status): a pilha mínima tinha caído a 784 B. Nenhuma delas
@@ -645,8 +651,7 @@ static uint32_t reiniciosVigia = 0, motivoUltimo = MR_NENHUM;
 #define RTC_MAGICO3 0x34373230UL           // "0274"
 #define RTC_ATU_PEDIDO 0x50555441UL        // "ATUP"
 #define RTC_ATU_AUTO   0x41555441UL        // "ATUA" (0.7.6): o mesmo pedido, feito pela atualização automática
-#define RTC_ATU_VAR_P  0x50565441UL        // "ATVP" (0.7.9): instalar a variante de produção (troca pela página)
-#define RTC_ATU_VAR_D  0x44565441UL        // "ATVD" (0.7.9): instalar a variante de desenvolvimento
+#define RTC_ATU_VAR_E  0x45565441UL        // "ATVE" (0.8.0): passar à Estável (pedido pela página do Desenvolvimento)
 // 0.7.5: [25] dia (local, desde 1970) da última tentativa automática, [26] mágico 0275
 #define RTC_MAGICO4 0x35373230UL           // "0275"
 #define ATU_AUTO_H0 2                      // janela da instalação automática: 02:00 a 05:00
@@ -655,7 +660,7 @@ static uint32_t atuAutoDia = 0;
 static bool modoAtualizacao = false;
 static bool atuPedidoAuto = false;        // 0.7.6: o modo atualização veio da automática (motivo da partida)
 static bool atuInstalarAuto = false;       // 0.7.6: o pedido em curso é da automática
-static int8_t atuInstalarVar = -1;         // 0.7.9: pedido de troca de variante (1 = produção, 0 = desenvolvimento)
+static bool atuInstalarVar = false;        // 0.8.0: pedido de passar à Estável
 static char atuInstMsg[64] = "";           // resultado da última instalação (sobrevive ao reinício, não à falta de energia)
 
 static void contarBoot() {
@@ -681,11 +686,11 @@ static void contarBoot() {
   modoSeguro = r[4] >= TRAVAS_MODO_SEGURO;
   // 0.7.4: modo atualização só no reinício pedido para isso; o pedido vale uma vez (um travamento no modo
   // atualização leva à partida normal, no firmware atual)
-  modoAtualizacao = !modoSeguro && (r[6] == RTC_ATU_PEDIDO || r[6] == RTC_ATU_AUTO || r[6] == RTC_ATU_VAR_P ||
-                    r[6] == RTC_ATU_VAR_D) && mot == REASON_SOFT_RESTART && r[3] == MR_ATU;
+  modoAtualizacao = !modoSeguro && (r[6] == RTC_ATU_PEDIDO || r[6] == RTC_ATU_AUTO || (!ESTAVEL && r[6] == RTC_ATU_VAR_E)) &&
+                    mot == REASON_SOFT_RESTART && r[3] == MR_ATU;
   atuPedidoAuto = r[6] == RTC_ATU_AUTO;
-  atuTrocaVar = r[6] == RTC_ATU_VAR_P || r[6] == RTC_ATU_VAR_D;   // 0.7.9
-  if (atuTrocaVar) atuAlvoP = r[6] == RTC_ATU_VAR_P;
+  atuTrocaVar = !ESTAVEL && r[6] == RTC_ATU_VAR_E;   // 0.8.0
+  if (atuTrocaVar) atuAlvoEst = true;
   r[6] = 0;
   atuUltimaT = r[5];
   r[3] = MR_NENHUM;                        // vale só para esta partida
@@ -2293,8 +2298,8 @@ static bool atuRedirecionar(char* loc, const char*& host, const char*& aberto, c
 static bool atuBuscar(char* loc, char* corpo, size_t& nCorpo) {
   const char* host = GH_HOST;
   const char* aberto = nullptr;
-  strcpy_P(loc, atuTeste ? GH_TESTE : GH_ESTAVEL);
-  strcat_P(loc, atuAlvoP ? PSTR("manifest_p.txt") : PSTR("manifest.txt"));   // 0.7.9
+  strcpy_P(loc, atuAlvoEst ? GH_ESTAVEL : GH_TESTE);   // 0.8.0: o canal é o da variante a instalar
+  strcat_P(loc, atuAlvoEst ? PSTR("manifest.txt") : PSTR("manifest_dev.txt"));
   const char* cam = loc;
   for (uint8_t salto = 0; salto < ATU_SALTOS; salto++) {
     if (aberto != host || !tls.connected()) {
@@ -2331,7 +2336,8 @@ static bool atuBuscar(char* loc, char* corpo, size_t& nCorpo) {
       cam = loc;
       continue;
     }
-    if (st == 404) return atuErroP(PSTR("nenhuma versão publicada no canal %s"), atuTeste ? "de teste" : "estável");
+    if (st == 404) return atuErroP(atuAlvoEst ? PSTR("nenhuma versão publicada na Estável (release latest)")
+                                              : PSTR("nenhuma versão publicada no Desenvolvimento (release teste)"));
     if (st != 200) return atuErroP(PSTR("HTTP %d de %s"), st, host);
     if (chunked || tam <= 0 || tam > ATU_MAX_MANIFESTO) return atuErroP(PSTR("manifesto com tamanho inválido (%ld B)"), tam);
     if (!lerBytes(corpo, (size_t)tam, prazo)) return atuErroP(PSTR("manifesto incompleto"));
@@ -2789,10 +2795,7 @@ static void aplicarConfig(const ConfigDados& d, bool partida) {
   intercalar = (d.opcoes & CFG_OP_INTERCALAR) != 0;
   atuLiga = (d.opcoes & CFG_OP_SEM_VERIFICAR) == 0;   // 0.7.2
   atuAuto = (d.opcoes & CFG_OP_ATU_AUTO) != 0;
-  bool teste = (d.opcoes & CFG_OP_CANAL_TESTE) != 0;
-  if (teste != atuTeste && !partida) { atuEstado = AT_NUNCA; atuErro[0] = 0; }
-  atuTesteCfg = teste;
-  atuTeste = teste && DIAG;               // 0.7.9: a produção usa sempre o canal estável
+  atuTesteCfg = (d.opcoes & CFG_OP_CANAL_TESTE) != 0;   // 0.8.0: sem efeito (o canal é a variante); guardada como veio
   bool vd = (d.opcoes & CFG_OP_VAR_DIA) != 0;
   escolherVarDia(vd);
   uint8_t br = d.brilho >= 1 && d.brilho <= 100 ? d.brilho : p.brilho;
@@ -3300,7 +3303,7 @@ static void apiStatus() {
   }
   // Sistema
   j.textoP(PSTR("versao"), PSTR(FW_NOME " " FW_VERSAO FW_VAR));
-  j.num(PSTR("producao"), PRODUCAO);       // 0.7.9: variante
+  j.num(PSTR("estavel"), ESTAVEL);         // 0.8.0: variante (1 = Estável, 0 = Desenvolvimento)
   j.num(PSTR("uptime"), agora / 1000);
   if (DIAG) {                             // 0.7.9: Diagnóstico: partidas, memória, desempenho, alimentação
   j.num(PSTR("boots"), boots);
@@ -3442,7 +3445,7 @@ static void apiStatus() {
   {
     j.textoP(PSTR("atu_estado"), atuEstado == AT_EM_DIA ? PSTR("em_dia") : atuEstado == AT_NOVA ? PSTR("nova") :
                                  atuEstado == AT_ERRO ? PSTR("erro") : PSTR("nunca"));
-    j.num(PSTR("atu_liga"), atuLiga); j.num(PSTR("atu_auto"), atuAuto); j.num(PSTR("atu_teste"), atuTeste);
+    j.num(PSTR("atu_liga"), atuLiga); j.num(PSTR("atu_auto"), atuAuto); j.num(PSTR("atu_teste"), !ESTAVEL);   // 0.8.0: Desenvolvimento = release "teste"
     j.textoP(PSTR("atu_chave"), PSTR(CHAVE_PUB_ID));   // 0.7.9: a página lia a chave do atu_det (Diagnóstico)
     j.num(PSTR("atu_verificando"), atuPendente || atuVerificando);
     char h[20];
@@ -3716,12 +3719,12 @@ static void apiProtecao() {
 // 0.7.2: atualização pelo GitHub. ?verificar=1 · ?liga=0|1 · ?auto=0|1 · ?canal=estavel|teste
 static void apiInstalar() {                // 0.7.4: POST; 0.7.9: variante=1 troca de variante (a mesma versão ou mais nova)
   if (!autorizado()) return;
-  if (server.hasArg(F("variante"))) {
+  if (server.hasArg(F("variante"))) {       // 0.8.0: só Desenvolvimento → Estável; a volta é manual (/update)
+    if (ESTAVEL) { responder(409, "na Estável a volta ao Desenvolvimento é manual: grave o BTC_Clock_x.y.z_dev.bin pela página Atualizar firmware"); return; }
     if (WiFi.status() != WL_CONNECTED || modoAP || wifiTestando) { responder(409, "sem Wi-Fi"); return; }
-    atuInstalarVar = PRODUCAO ? 0 : 1;
-    registrar("atualização: troca para a variante de %s pedida pela página (%s)", atuInstalarVar ? "produção" : "desenvolvimento",
-              server.client().remoteIP().toString().c_str());
-    responder(200, "reiniciando para trocar de variante");
+    atuInstalarVar = true;
+    registrar("atualização: passagem à Estável pedida pela página (%s)", server.client().remoteIP().toString().c_str());
+    responder(200, "reiniciando para instalar a Estável");
     reiniciarEm = 0;
     atuInstalarEm = millis() | 1;
     return;
@@ -3752,13 +3755,6 @@ static void apiAtualizacao() {
   if (server.hasArg(F("auto"))) {
     atuAuto = server.arg(F("auto")) != "0";
     registrarD("atualização: automática %s", atuAuto ? "ligada (versão nova instalada entre 02:00 e 05:00)" : "desligada");
-  }
-  if (server.hasArg(F("canal"))) {
-    bool t = server.arg(F("canal")) == "teste" && DIAG;   // 0.7.9: a produção usa sempre o canal estável
-    if (t != atuTeste) {
-      atuTeste = atuTesteCfg = t; atuEstado = AT_NUNCA; atuErro[0] = 0;
-      registrarD("atualização: canal %s", t ? "de teste" : "estável");
-    }
   }
   responder(200, "ok");
 }
@@ -4025,7 +4021,7 @@ static void iniciarWeb() {
   server.on(F("/api/atualizacao"), HTTP_GET, apiAtualizacao);   // 0.7.2
   server.on(F("/api/instalar"), HTTP_POST, apiInstalar);         // 0.7.4
   server.on(F("/api/cpu"), HTTP_GET, apiCpu);
-  if (DIAG) server.on(F("/api/zerar"), HTTP_POST, apiZerar);   // 0.7.9: sem estatísticas na produção
+  if (DIAG) server.on(F("/api/zerar"), HTTP_POST, apiZerar);   // 0.7.9: sem estatísticas na Estável
   server.on(F("/api/servidores"), HTTP_GET, apiServidores);
   server.on(F("/api/dns"), HTTP_GET, apiDns);
   server.on(F("/update"), HTTP_GET, []() {    // antes do ota.setup: vale esta página (com confirmação)
@@ -4131,7 +4127,7 @@ static void telaAtu(const char* l2, const char* l3) {
 }
 
 static void atuCaminhoBin(char* cam) {
-  if (atuTeste) snprintf_P(cam, ATU_LOC_MAX, PSTR("/AlexLucs/BTC-Clock/releases/download/teste/%s"), atuM.arquivo);
+  if (!atuAlvoEst) snprintf_P(cam, ATU_LOC_MAX, PSTR("/AlexLucs/BTC-Clock/releases/download/teste/%s"), atuM.arquivo);
   else snprintf_P(cam, ATU_LOC_MAX, PSTR("/AlexLucs/BTC-Clock/releases/download/v%s/%s"), atuM.versao, atuM.arquivo);
 }
 
@@ -4221,11 +4217,12 @@ static bool instalar() {
     if (!atuObterManifesto(buf, atuM)) break;
     telaAtu("Conferindo a versão...", "Não desligue o relógio");   // agora com o número da versão
     int cmpV = versaoComparar(atuM.versao, FW_VERSAO);   // 0.7.9: a troca de variante aceita a mesma versão
-    if (atuTrocaVar ? cmpV < 0 : cmpV <= 0) { atuErroP(PSTR("a publicada (%s) não é mais nova"), atuM.versao); break; }
+    if (atuTrocaVar && cmpV < 0) { atuErroP(PSTR("a Estável publicada (%s) é mais velha: marque a nova como latest"), atuM.versao); break; }
+    if (!atuTrocaVar && cmpV <= 0) { atuErroP(PSTR("a publicada (%s) não é mais nova"), atuM.versao); break; }
     {                                      // 0.7.9: o arquivo assinado tem de ser da variante pedida
       size_t na = strlen(atuM.arquivo);
-      bool ehP = na > 6 && !strcmp_P(atuM.arquivo + na - 6, PSTR("_P.bin"));
-      if (ehP != atuAlvoP) { atuErroP(PSTR("o manifesto aponta para a outra variante (%s)"), atuM.arquivo); break; }
+      bool ehDev = na > 8 && !strcmp_P(atuM.arquivo + na - 8, PSTR("_dev.bin"));   // 0.8.0: Estável sem sufixo
+      if (ehDev == atuAlvoEst) { atuErroP(PSTR("o manifesto aponta para a outra variante (%s)"), atuM.arquivo); break; }
     }
     if (atuM.config > CFG_VERSAO) { atuErroP(PSTR("configuração da %s incompatível"), atuM.versao); break; }
     if (atuM.tamanho > ESP.getFreeSketchSpace()) { atuErroP(PSTR("%lu B: maior que o espaço da OTA (grave antes o Atualizador)"), (unsigned long)atuM.tamanho); break; }
@@ -4304,7 +4301,7 @@ static void setupAtualizacao() {
     ok = instalar();
   }
   if (ok) {
-    atuMsg(PSTR("%s%s instalada (antes %s)"), atuM.versao, atuAlvoP ? " P" : "", FW_VERSAO FW_VAR);
+    atuMsg(PSTR("%s%s instalada (antes %s)"), atuM.versao, atuAlvoEst ? "" : " dev", FW_VERSAO FW_VAR);
     telaAtu("Gravado. Reiniciando...", "Não desligue o relógio");
     delay(1500);
     reiniciarPor(atuPedidoAuto ? MR_GIT_AUTO : MR_GIT_BOTAO);   // o eboot copia a imagem nova na partida
@@ -4339,8 +4336,8 @@ static void vigiarAutomatica() {
 
 // Pedido da página: reinicia em modo atualização
 static void pedirInstalacao() {
-  rtcGravar(6, atuInstalarVar >= 0 ? (atuInstalarVar ? RTC_ATU_VAR_P : RTC_ATU_VAR_D) : atuInstalarAuto ? RTC_ATU_AUTO : RTC_ATU_PEDIDO);
-  if (atuInstalarVar >= 0) registrar("atualização: reiniciando para instalar a variante de %s", atuInstalarVar ? "produção" : "desenvolvimento");
+  rtcGravar(6, atuInstalarVar ? RTC_ATU_VAR_E : atuInstalarAuto ? RTC_ATU_AUTO : RTC_ATU_PEDIDO);
+  if (atuInstalarVar) registrar("atualização: reiniciando para instalar a Estável");
   else registrar("atualização: reiniciando para instalar %s", atuM.versao);
   reiniciarPor(MR_ATU);
 }

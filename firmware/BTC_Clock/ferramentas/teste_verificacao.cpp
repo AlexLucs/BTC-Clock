@@ -52,15 +52,14 @@ void (*Tls::aoEsperar)() = nullptr;
 typedef Tls TlsEnxuto;
 static Tls tls;
 static char trabalho[320], ultimoErro[112], atuErro[80], ghHostB[64];
-static bool atuTeste = false;
 static const char GH_HOST[] = "github.com";
-// 0.7.9: no firmware são prefixos; o nome do manifesto (manifest.txt ou manifest_p.txt) vem da variante
+// 0.8.0: no firmware são prefixos; canal e manifesto vêm da variante (Estável: latest/manifest.txt; Desenvolvimento: teste/manifest_dev.txt)
 static const char GH_ESTAVEL_P[] = "/AlexLucs/BTC-Clock/releases/latest/download/";
 static const char GH_TESTE_P[] = "/AlexLucs/BTC-Clock/releases/download/teste/";
 #define GH_ESTAVEL GH_ESTAVEL_P
 #define GH_TESTE GH_TESTE_P
-static const std::string EST = std::string(GH_ESTAVEL_P) + "manifest.txt", TST = std::string(GH_TESTE_P) + "manifest.txt";
-static bool atuAlvoP = false;
+static const std::string EST = std::string(GH_ESTAVEL_P) + "manifest.txt";
+static bool atuAlvoEst = true;
 static uint32_t ipHost[12]; static uint8_t nivelHost[12];
 static uint8_t indiceHost(const char*) { return 0; }
 static std::map<std::string, int> conexoes;
@@ -104,14 +103,10 @@ int main() {
     ok(conexoes["github.com"] == 1, "os 2 saltos no github.com na mesma conexão (keep-alive)");
     ok(conexoes["release-assets.githubusercontent.com"] == 1 && !strcmp(ghHostB, "release-assets.githubusercontent.com"), "1 conexão ao servidor de arquivos");
     printf("    (Location de %zu B; cabeçalho de %zu B)\n", ASSET.size(), cabGrande(302, ASSET).size()); }
-  printf("Canal de teste\n");
-  { atuTeste = true; std::string pedido;
+  printf("Desenvolvimento (0.8.0)\n");
+  { atuAlvoEst = false; std::string pedido;
     bool r = rodar([&](const std::string& h, const std::string& cam) -> std::string { pedido = cam; return ok200(MAN); }, c);
-    atuTeste = false; ok(r && pedido == TST, "pede releases/download/teste/manifest.txt"); }
-  printf("Variante de produção (0.7.9)\n");
-  { atuAlvoP = true; std::string pedido;
-    bool r = rodar([&](const std::string& h, const std::string& cam) -> std::string { pedido = cam; return ok200(MAN); }, c);
-    atuAlvoP = false; ok(r && pedido == std::string(GH_ESTAVEL_P) + "manifest_p.txt", "produção pede releases/latest/download/manifest_p.txt"); }
+    atuAlvoEst = true; ok(r && pedido == std::string(GH_TESTE_P) + "manifest_dev.txt", "Desenvolvimento pede releases/download/teste/manifest_dev.txt"); }
   printf("Erros\n");
   { bool r = rodar([](const std::string&, const std::string&) -> std::string { return cabGrande(404, ""); }, c);
     ok(!r && strstr(atuErro, "nenhuma versão publicada"), "404: nenhuma versão publicada"); printf("    %s\n", atuErro); }

@@ -104,10 +104,11 @@ def montar(args, ch):
         raise SystemExit("O arquivo não é uma imagem do ESP8266 (primeiro byte deve ser 0xE9).")
     if not versao_ok(args.versao):
         raise SystemExit("Versão deve ser x.y.z.")
-    # 0.7.9: variante pelo nome na release: "..._P.bin" = produção ("BTC Clock x.y.z P" no binário). O relógio
+    # 0.8.0: variante pelo nome na release: "..._dev.bin" = Desenvolvimento ("BTC Clock x.y.z dev" no binário);
+    # sem sufixo (ou "_P.bin", só a cópia de transição para as 0.7.9 P) = Estável ("BTC Clock x.y.z"). O relógio
     # também confere o nome: um manifesto de uma variante nunca aponta para o arquivo da outra.
-    producao = (args.arquivo or os.path.basename(args.bin)).endswith("_P.bin")
-    texto_v = "BTC Clock %s%s" % (args.versao, " P" if producao else "")
+    dev = (args.arquivo or os.path.basename(args.bin)).endswith("_dev.bin")
+    texto_v = "BTC Clock %s%s" % (args.versao, " dev" if dev else "")
     if (texto_v + "\0").encode() not in binario:
         raise SystemExit("O .bin não contém o texto '%s' (versão ou variante errada?)." % texto_v)
     for campo in (args.notas, args.arquivo or ""):

@@ -12,8 +12,8 @@
 #include <stdint.h>
 #include <string.h>
 
-#if defined(PRODUCAO) && PRODUCAO
-// 0.7.9: produção: estatísticas vazias (sem memória; as chamadas somem). O Diagnóstico não existe lá.
+#if defined(ESTAVEL) && ESTAVEL
+// 0.7.9: Estável: estatísticas vazias (sem memória; as chamadas somem). O Diagnóstico não existe lá.
 template <uint8_t NB>
 struct Estat {
   static constexpr int32_t minv = 0, maxv = 0;
