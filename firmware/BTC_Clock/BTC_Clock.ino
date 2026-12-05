@@ -24,6 +24,7 @@
 //  sscanf, sem Serial.
 // 0.7.9: variante sem o Diagnóstico (estatísticas, medições, seções do status e da página), log só de eventos
 //  (anel de 384 B), heap com os padrões do core. Credenciais de reserva do Wi-Fi lidas na hora (−196 B de RAM).
+// 0.8.2: "Última instalação" também para o firmware gravado pela página (/update); só no Desenvolvimento.
 // 0.8.1: página: lista de pares do menu editável e recentes (localStorage do navegador), link para os pares da
 // Binance; a Estável não mostra a variante nem a última instalação.
 // 0.8.0: variantes e canais unificados: Estável (-DESTAVEL=1, release "latest", manifest.txt, BTC_Clock_x.bin) e
@@ -151,7 +152,7 @@ size_t umm_get_oom_count(void);            // pedidos de memória recusados
 // Configuração fixa (a página de configuração entra na fase 4)
 // ---------------------------------------------------------------------------
 #define FW_NOME   "BTC Clock"
-#define FW_VERSAO "0.8.1"
+#define FW_VERSAO "0.8.2"
 // Variantes (0.7.9; 0.8.0: nomes e canais unificados). Variante = canal de atualização:
 //  - Estável (-DESTAVEL=1, build/compilar.sh ... estavel): sem o Diagnóstico, log só de eventos, estatísticas vazias
 //    (estat.h), página sem as partes de diagnóstico (pagina.h). Atualiza pela release "latest" (manifest.txt).
@@ -664,6 +665,16 @@ static bool atuPedidoAuto = false;        // 0.7.6: o modo atualização veio da
 static bool atuInstalarAuto = false;       // 0.7.6: o pedido em curso é da automática
 static bool atuInstalarVar = false;        // 0.8.0: pedido de passar à Estável
 static char atuInstMsg[64] = "";           // resultado da última instalação (sobrevive ao reinício, não à falta de energia)
+// 0.8.2: a gravação pela página (/update) também registra. Antes de reiniciar grava "\x01<versão atual>" (a
+// versão nova só é conhecida depois da partida); na partida seguinte (MR_OTA) vira "<nova> gravada pela página
+// (antes <anterior>)". Gravação por USB-TTL (sem passar pela RTC conhecida) continua sem registro.
+#define ATU_MSG_PAGINA '\x01'
+static void atuGuardarMsg() {              // atuInstMsg → memória RTC [9..24]
+  uint32_t r[RTC_N];
+  ESP.rtcUserMemoryRead(RTC_OFS, r, sizeof r);
+  memset(&r[9], 0, 64); memcpy(&r[9], atuInstMsg, strlen(atuInstMsg));
+  ESP.rtcUserMemoryWrite(RTC_OFS, r, sizeof r);
+}
 
 static void contarBoot() {
   uint32_t r[RTC_N] = {0};
@@ -3984,6 +3995,9 @@ static void otaFim() {
     return;
   }
   registrar("OTA: firmware novo gravado; reiniciando");
+  atuInstMsg[0] = ATU_MSG_PAGINA;          // 0.8.2: completada na próxima partida
+  strlcpy(atuInstMsg + 1, FW_VERSAO FW_VAR, sizeof atuInstMsg - 1);
+  atuGuardarMsg();
   server.client().setNoDelay(true);
   server.send_P(200, PSTR("text/html; charset=utf-8"),
                 PSTR("<meta http-equiv=\"refresh\" content=\"15;URL=/\">Gravado. Reiniciando..."));
@@ -4116,10 +4130,7 @@ static void vigiarMemoria() {
 
 static void atuMsg(PGM_P fmt, ...) {       // resultado da instalação: log, tela e memória RTC
   va_list ap; va_start(ap, fmt); vsnprintf_P(atuInstMsg, sizeof atuInstMsg, fmt, ap); va_end(ap);
-  uint32_t r[RTC_N];
-  ESP.rtcUserMemoryRead(RTC_OFS, r, sizeof r);
-  memset(&r[9], 0, 64); memcpy(&r[9], atuInstMsg, strlen(atuInstMsg));
-  ESP.rtcUserMemoryWrite(RTC_OFS, r, sizeof r);
+  atuGuardarMsg();
   registrar("atualização: %s", atuInstMsg);
 }
 
@@ -4463,6 +4474,13 @@ void setup() {
   registrar("%s %s, partida %lu, reset: %s", FW_NOME, FW_VERSAO FW_VAR, (unsigned long)boots,
             ESP.getResetReason().c_str());
   registrarPartida();                      // 0.6.9: desligado antes de 10 s na partida anterior? senha na tela
+  if (atuInstMsg[0] == ATU_MSG_PAGINA) {    // 0.8.2: gravada pela página; sem MR_OTA (reinício perdido) não vale
+    char antes[24]; strlcpy(antes, atuInstMsg + 1, sizeof antes);
+    if (motivoUltimo == MR_OTA)
+      snprintf_P(atuInstMsg, sizeof atuInstMsg, PSTR("%s gravada pela página (antes %s)"), FW_VERSAO FW_VAR, antes);
+    else atuInstMsg[0] = 0;
+    atuGuardarMsg();
+  }
   if (motivoUltimo == MR_OTA || motivoUltimo == MR_ATU || motivoUltimo == MR_GIT_BOTAO || motivoUltimo == MR_GIT_AUTO) {
     if (atuInstMsg[0]) registrar("atualização: última instalação: %s", atuInstMsg);
   }
