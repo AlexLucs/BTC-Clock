@@ -24,6 +24,8 @@
 //  sscanf, sem Serial.
 // 0.7.9: variante sem o Diagnóstico (estatísticas, medições, seções do status e da página), log só de eventos
 //  (anel de 384 B), heap com os padrões do core. Credenciais de reserva do Wi-Fi lidas na hora (−196 B de RAM).
+// 0.8.1: página: lista de pares do menu editável e recentes (localStorage do navegador), link para os pares da
+// Binance; a Estável não mostra a variante nem a última instalação.
 // 0.8.0: variantes e canais unificados: Estável (-DESTAVEL=1, release "latest", manifest.txt, BTC_Clock_x.bin) e
 //  Desenvolvimento (release "teste", manifest_dev.txt, BTC_Clock_x_dev.bin); sem seletor de canal; só o
 //  Desenvolvimento oferece a passagem à Estável. Página: o status não sobrescreve mais controles com mudança
@@ -149,7 +151,7 @@ size_t umm_get_oom_count(void);            // pedidos de memória recusados
 // Configuração fixa (a página de configuração entra na fase 4)
 // ---------------------------------------------------------------------------
 #define FW_NOME   "BTC Clock"
-#define FW_VERSAO "0.8.0"
+#define FW_VERSAO "0.8.1"
 // Variantes (0.7.9; 0.8.0: nomes e canais unificados). Variante = canal de atualização:
 //  - Estável (-DESTAVEL=1, build/compilar.sh ... estavel): sem o Diagnóstico, log só de eventos, estatísticas vazias
 //    (estat.h), página sem as partes de diagnóstico (pagina.h). Atualiza pela release "latest" (manifest.txt).

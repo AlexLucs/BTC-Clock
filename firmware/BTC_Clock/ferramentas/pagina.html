@@ -29,6 +29,10 @@ details summary{cursor:pointer;color:#aaa;margin-top:8px}
 select.mais{border-style:dashed;border-radius:16px;color:#aaa}
 .gl{display:grid;grid-template-columns:22px minmax(0,1fr) minmax(0,1fr) 28px;gap:8px;align-items:center;padding:5px 0;border-top:1px solid #2a2a2a}
 .gl:first-child{border:0}.gl .n{color:#777;font-size:13px}.gl .x{padding:4px 0;color:#888}.gl .x:hover{color:#e66}
+a.lnk{color:#f7931a;font-size:13px;text-decoration:none}a.lnk:hover{text-decoration:underline}
+#lj{display:none;position:fixed;inset:0;background:#000c;z-index:9;align-items:center;justify-content:center}
+#lj>div{background:#181818;border:1px solid #f7931a;border-radius:8px;padding:16px;max-width:440px;margin:12px}
+#lj .cpar{padding-right:2px}#ljn{width:140px;text-transform:uppercase}
 #jsv{font:22px monospace;width:100%;box-sizing:border-box;text-align:center;margin:10px 0;color:#f7931a}
 </style></head><body>
 <h1>BTC Clock<small id="ver"></small></h1>
@@ -42,10 +46,10 @@ select.mais{border-style:dashed;border-radius:16px;color:#aaa}
 <section><h2>Telas e rodízio</h2>
 <div class="bloco"><div class="linha"><b class="rot">Principal</b><label><input type="checkbox" id="lp" onchange="rodizio()"> mostrar</label> por <input type="number" min="1" max="3600" id="dp" oninput="adiar(rodizio)"> s cada par</div>
 <div class="linha"><span class="rot">Variação</span><span class="seg" id="vds"><button data-v="0">24 h</button><button data-v="1">No dia (desde 00:00)</button></span></div>
-<div class="linha"><span class="rot">Pares</span><span id="pchips" class="chips"></span></div></div>
+<div class="linha"><span class="rot">Pares</span><span id="pchips" class="chips"></span><a class="lnk" href="https://www.binance.com/pt-BR/markets/overview" target="_blank" rel="noopener" title="Lista de pares da Binance (abre em outra aba)">Pares da Binance ↗</a></div></div>
 <div class="bloco"><div class="linha"><b class="rot">Gráficos</b><label><input type="checkbox" id="lg" onchange="rodizio()"> mostrar</label> por <input type="number" min="1" max="3600" id="dg" oninput="adiar(rodizio)"> s cada</div>
 <div id="glista" style="max-width:520px"></div>
-<div class="linha"><button id="gmais" onclick="grafMais()">+ Gráfico</button></div>
+<div class="linha"><button id="gmais" onclick="grafMais()">+ Gráfico</button><a class="lnk" href="https://www.binance.com/pt-BR/markets/overview" target="_blank" rel="noopener" title="Lista de pares da Binance (abre em outra aba)">Pares da Binance ↗</a></div>
 <div class="linha"><span class="rot">Ordem</span><span class="seg" id="its"><button data-v="0">Principal, depois os gráficos</button><button data-v="1">Cada par com os gráficos dele</button></span></div>
 <div class="linha"><span class="rot">Sequência</span><span id="seq" class="linha" style="margin:0;gap:4px"></span></div>
 <div class="dica" id="pd"></div></div></section>
@@ -106,8 +110,8 @@ select.mais{border-style:dashed;border-radius:16px;color:#aaa}
 <div class="dica" id="atu"></div><div class="dica ruim" id="ate"></div><div class="dica" id="ati"></div>
 <div class="linha"><button id="atv" onclick="verificar()">Verificar agora</button>
 </div>
-<div class="linha"><span class="rot">Variante</span><span id="atvn"></span><!--diag--><button id="atvb" onclick="trocarVariante()">Passar à Estável</button><!--/diag--></div>
-<div class="dica" title="Estável: sem o Diagnóstico, log só de eventos; recebe a versão marcada como latest no GitHub. Desenvolvimento: tudo; recebe a release teste. A configuração salva vale nas duas.">Estável: sem o Diagnóstico; recebe a versão latest. Voltar ao Desenvolvimento: Atualizar firmware com o arquivo _dev.bin.</div>
+<!--diag--><div class="linha"><span class="rot">Variante</span><span id="atvn"></span><button id="atvb" onclick="trocarVariante()">Passar à Estável</button></div>
+<div class="dica" title="Estável: sem o Diagnóstico, log só de eventos; recebe a versão marcada como latest no GitHub. Desenvolvimento: tudo; recebe a release teste. A configuração salva vale nas duas.">Estável: sem o Diagnóstico; recebe a versão latest. Voltar ao Desenvolvimento: Atualizar firmware com o arquivo _dev.bin.</div><!--/diag-->
 <div class="linha"><label><input type="checkbox" id="atl" onchange="verifLiga(this)"> Verificar atualizações (uma vez por dia)</label></div>
 <div class="linha"><label><input type="checkbox" id="ata" onchange="cmd('/api/atualizacao?auto='+(this.checked?1:0))"> Atualização automática</label><span class="dica">versão nova instalada sozinha entre 02:00 e 05:00</span></div>
 <div class="dica">Conferida pela assinatura (chave <span id="atk"></span>); salve para manter as opções.</div></section>
@@ -119,6 +123,13 @@ select.mais{border-style:dashed;border-radius:16px;color:#aaa}
 <div class="dica">Usuário <b>admin</b>. Também aparece na tela do relógio sem Wi-Fi.</div>
 <div class="linha"><button onclick="copiar()">Copiar</button><button class="destaque" onclick="entrar()">Continuar com a senha nova</button></div>
 <div class="dica" id="jm"></div></div></div>
+<div id="lj"><div><b style="color:#f7931a">Pares do menu</b>
+<div class="dica">Guardados neste navegador; um par em uso fica no menu.</div>
+<div class="linha chips" id="ljl"></div>
+<div class="linha"><input id="ljn" placeholder="SOLBRL" maxlength="15" onkeydown="if(event.key==='Enter')listaAdd()"><button onclick="listaAdd()">Adicionar</button><a class="lnk" href="https://www.binance.com/pt-BR/markets/overview" target="_blank" rel="noopener" title="Lista de pares da Binance (abre em outra aba)">Pares da Binance ↗</a></div>
+<div class="dica">Recentes (digitados em “Outro…”, até 5)</div>
+<div class="linha chips" id="ljr"></div>
+<div class="linha"><button onclick="listaPadrao()">Restaurar padrão</button><button class="destaque" onclick="listaFechar()">Fechar</button><span id="ljm" class="dica"></span></div></div></div>
 <script>
 // [chave, rótulo] — '#' abre um grupo
 const S=[['#','Cotação'],['par','Pares da Principal'],['cotacao','Preço e variação 24 h (1º par)'],['var_dia','Variação no dia'],['idade_s','Última confirmação da Binance'],['ws','WebSocket'],['par_d0','Pares em uso'],['par_d1',''],['par_d2',''],['ultimo_erro','Último erro'],
@@ -210,7 +221,11 @@ function brilho(v){clearTimeout(adiar.brilhoNum);cmd('/api/brilho?val='+v)}
 function brilhoNum(){if(faixa('brv',1,100,'Brilho')){$('br').value=$('brv').value;brilho($('brv').value)}}
 // 0.7.7: telas. Principal: até 3 pares (rótulos); gráficos: até 3 linhas (período + par). Até 3 pares
 // diferentes somando tudo. Cada mudança manda a lista inteira (/api/principal ou /api/graficos).
-const PARES=['BTCBRL','BTCUSDT','ETHBRL','XRPBRL'];
+const PARES0=['BTCBRL','BTCUSDT','ETHBRL','XRPBRL'];
+// 0.8.1: lista do menu e recentes no localStorage (por navegador); sem acesso, fica só na memória
+function ler(k,d){try{const v=JSON.parse(localStorage.getItem(k));return Array.isArray(v)?v.filter(x=>/^[A-Z0-9]{5,15}$/.test(x)):d}catch(e){return d}}
+function gravar(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+let PARES=ler('btc_pares',PARES0.slice()),RECENTES=ler('btc_recentes',[]);
 let princ=['BTCBRL'],graf=[{p:'1d',s:'BTCBRL'}],vdSel=0,itSel=0;
 function chG(g){return g.map(x=>x.p+':'+x.s).sort().join()}
 
@@ -221,7 +236,9 @@ function emUso(){return [...new Set([...princ,...graf.map(g=>g.s)])]}
 function rotPer(p){return (PER.find(x=>x[0]===p)||[p,p])[1]}
 function opcoes2(l,atual){return l.map(([v,t])=>'<option value="'+v+'"'+(v===atual?' selected':'')+'>'+esc(t)+'</option>').join('')}
 function opcoesPar(atual,extra){const l=[...new Set([...PARES,...emUso(),atual].filter(x=>x))];
-return (extra||'')+opcoes2(l.map(s=>[s,rotPar(s)]),atual)+'<option value="outro">Outro…</option>'}
+const rc=RECENTES.filter(x=>!l.includes(x));
+return (extra||'')+opcoes2(l.map(s=>[s,rotPar(s)]),atual)+(rc.length?'<optgroup label="Recentes">'+opcoes2(rc.map(s=>[s,rotPar(s)]),atual)+'</optgroup>':'')+
+'<option value="outro">Outro…</option><option value="editar">Editar lista…</option>'}
 function dica(t){const n=emUso().length;$('pd').textContent=t||('Pares em uso: '+n+' de 3. Até 3 gráficos; a tela mostra do menor período para o maior.');
 $('pd').className=t?'dica ruim':'dica';clearTimeout(dica.t);if(t)dica.t=setTimeout(()=>dica(''),4000)}
 function pintar(){
@@ -245,12 +262,28 @@ if(r.status===400)return 'não existe na Binance';if(!r.ok)throw 0;const j=await
 const x=(j.symbols||[])[0];return !x?'não existe na Binance':x.status!=='TRADING'?'sem negociação na Binance agora ('+x.status+')':''}
 catch(e){return confirm('Não deu para conferir '+s+' na Binance a partir deste navegador. Usar assim mesmo?')?'':'cancelado'}}
 // Par escolhido num seletor: "Outro…" pergunta o símbolo; fora da lista, confere na Binance. null = desistiu.
-async function escolherPar(v){let s=v;
+async function escolherPar(v){let s=v;const dig=s==='outro';if(s==='editar'){listaAbrir();return null}
 if(s==='outro'){s=(prompt('Par da Binance, sem barra (ex.: SOLBRL, ETHUSDT):')||'').trim().toUpperCase().replace('/','');
 if(!s)return null;if(!/^[A-Z0-9]{5,15}$/.test(s)){aviso('par inválido: '+s,false);return null}}
 if(!s)return null;
-if(!PARES.includes(s)&&!emUso().includes(s)){aviso('conferindo '+s+' na Binance…',true);const e=await parExiste(s);if(e){aviso(s+': '+e,false);return null}}
+if(!PARES.includes(s)&&!RECENTES.includes(s)&&!emUso().includes(s)){aviso('conferindo '+s+' na Binance…',true);const e=await parExiste(s);if(e){aviso(s+': '+e,false);return null}}
+if(dig&&!PARES.includes(s)){RECENTES=[s,...RECENTES.filter(x=>x!==s)].slice(0,5);gravar('btc_recentes',RECENTES)}
 return s}
+function chipL(s,bts){return '<span class="cpar">'+logo(base(s))+esc(rotPar(s))+bts+'</span>'}
+function listaPintar(){$('ljl').innerHTML=PARES.length?PARES.map((s,i)=>chipL(s,'<button title="Tirar da lista" onclick="listaTirar('+i+')">×</button>')).join(''):'<span class="dica">Lista vazia: o menu mostra só os pares em uso.</span>';
+const rc=RECENTES.filter(x=>!PARES.includes(x));$('ljr').innerHTML=rc.length?rc.map(s=>chipL(s,'<button title="Fixar na lista" onclick="listaFixar(\''+s+'\')">↑</button><button title="Apagar dos recentes" onclick="recTirar(\''+s+'\')">×</button>')).join(''):'<span class="dica">nenhum</span>'}
+function listaSalvar(){gravar('btc_pares',PARES);listaPintar();pintar()}
+function listaAbrir(){pintar();$('ljm').textContent='';$('ljn').value='';listaPintar();$('lj').style.display='flex'}
+function listaFechar(){$('lj').style.display='none';pintar()}
+function listaTirar(i){PARES=PARES.filter((_,k)=>k!==i);listaSalvar()}
+function listaFixar(s){if(!PARES.includes(s))PARES.push(s);listaSalvar()}
+function recTirar(s){RECENTES=RECENTES.filter(x=>x!==s);gravar('btc_recentes',RECENTES);listaPintar();pintar()}
+function listaPadrao(){if(confirm('Voltar a lista do menu para '+PARES0.map(rotPar).join(', ')+'? Os recentes ficam.')){PARES=PARES0.slice();listaSalvar()}}
+async function listaAdd(){const s=$('ljn').value.trim().toUpperCase().replace('/','');if(!s)return;
+if(!/^[A-Z0-9]{5,15}$/.test(s)){$('ljm').textContent='par inválido: '+s;return}
+if(PARES.includes(s)){$('ljm').textContent=rotPar(s)+' já está na lista';return}
+$('ljm').textContent='conferindo '+s+' na Binance…';const e=await parExiste(s);if(e){$('ljm').textContent=s+': '+e;return}
+PARES.push(s);$('ljn').value='';$('ljm').textContent='';listaSalvar()}
 function recusa(t){pintar();dica(t)}
 function limite(p,g){if(new Set([...p,...g.map(x=>x.s)]).size>3){recusa('No máximo 3 pares diferentes somando a Principal e os gráficos.');return false}return true}
 function enviarP(p){if(!limite(p,graf))return;princ=p;pintar();cmd('/api/principal?pares='+p.join(','))}
@@ -269,13 +302,13 @@ cmd('/api/protecao?liga='+($('pl').checked?1:0)+'&min='+$('pm').value)}
 // 0.7.2: atualizações. A versão nova fica no topo (junto de Salvar) sempre que já tiver sido detectada.
 const REL='https://github.com/AlexLucs/BTC-Clock/releases';
 function atualizacao(j){$('atk').textContent=j.atu_chave||'';
-$('atvn').textContent=j.estavel?'Estável':'Desenvolvimento';
+/*diag*/$('atvn').textContent=j.estavel?'Estável':'Desenvolvimento';/*fim*/
 const nova=j.atu_estado==='nova',url=REL+'/tag/'+(j.atu_teste?'teste':'v'+j.atu_versao);
 let s;if(j.atu_verificando)s='verificando…';else if(nova)s='<b>versão '+esc(j.atu_versao)+' disponível</b>';
 else if(j.atu_estado==='em_dia')s='<span class="ok">em dia</span>';else if(j.atu_estado==='erro')s='<span class="ruim">a verificação falhou</span>';else s='ainda não verificado';
 $('ats').innerHTML=s;$('atv').disabled=!!j.atu_verificando;
 let d=[];if(j.atu_ultima)d.push('última: '+esc(j.atu_ultima));d.push('próxima: '+esc(j.atu_proxima||'-'));
-$('atu').innerHTML=d.join(' · ');$('ate').textContent=j.atu_erro||'';$('ati').textContent=[j.atu_auto_txt?j.atu_auto_txt.charAt(0).toUpperCase()+j.atu_auto_txt.slice(1):'',j.atu_inst?'Última instalação: '+j.atu_inst:''].filter(x=>x).join(' · ');
+$('atu').innerHTML=d.join(' · ');$('ate').textContent=j.atu_erro||'';$('ati').textContent=[j.atu_auto_txt?j.atu_auto_txt.charAt(0).toUpperCase()+j.atu_auto_txt.slice(1):'',/*diag*/j.atu_inst?'Última instalação: '+j.atu_inst:''/*fim*/].filter(x=>x).join(' · ');
 const b=$('atb');if(!nova){b.style.display='none';return}b.style.display='';
 if(instalando)return;
 b.innerHTML='Versão nova: <b>'+esc(j.atu_versao)+'</b>'+(j.atu_notas?' — '+esc(j.atu_notas):'')+' '+
