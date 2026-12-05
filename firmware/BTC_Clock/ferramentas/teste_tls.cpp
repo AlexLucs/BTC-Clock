@@ -36,10 +36,10 @@ static bool corpoCerto(const std::string& c, int n) {
 int main() {
   IPAddress lo(127, 0, 0, 1);
   char e[48];
-  printf("X25519 (porta 9441), buffer 4 KB (+325)\n");
+  printf("P-256 (porta 9441), buffer 4 KB (+325)\n");
   { TlsEnxuto t; t.setBufferSizes(4096, 512);
     bool c = t.connect(lo, 9441, "teste"); t.getLastSSLError(e, sizeof e);
-    ok(c, "handshake ECDHE-RSA-AES128-GCM-SHA256 com X25519");
+    ok(c, "handshake ECDHE-RSA-AES128-GCM-SHA256 com P-256");
     if (c) {
       ok(corpoCerto(pedir(t, 3431), 3431), "resposta de 16-20 velas (~4,2 KB) cabe em 4 KB");
       ok(corpoCerto(pedir(t, 500), 500), "segundo pedido na mesma conexão (páginas)");
@@ -100,6 +100,11 @@ int main() {
   printf("Porta fechada\n");
   { TlsEnxuto t; bool c = t.connect(lo, 9449, "teste"); int cod = t.getLastSSLError(e, sizeof e);
     ok(!c && cod == TLS_ERR_TCP, "TCP recusado"); printf("    erro %d (%s)\n", cod, e); }
+  printf("Servidor só com X25519 (porta 9446; 0.7.8: o cliente só oferece P-256)\n");
+  { TlsEnxuto t; t.setBufferSizes(4096, 512);
+    bool c = t.connect(lo, 9446, "teste"); int cod = t.getLastSSLError(e, sizeof e);
+    ok(!c && cod != 0, "recusa sem travar (curva não oferecida)");
+    printf("    erro %d (%s)\n", cod, e); }
   printf("Reconexões seguidas (vazamento)\n");
   { TlsEnxuto t; t.setBufferSizes(4096, 512); int boas = 0;
     for (int i = 0; i < 40; i++) if (t.connect(lo, 9441, "teste") && corpoCerto(pedir(t, 1000), 1000)) boas++;

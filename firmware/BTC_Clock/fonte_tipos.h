@@ -20,6 +20,7 @@ struct Face {
   const uint8_t*  d;
   uint8_t n;
   uint8_t tam;
+  uint8_t esc;           // 0.7.8: 0 = face própria; senão índice em ESCALAS (face reduzida/ampliada de outra)
 };
 
 struct ParFaces { const Face* principal; const Face* menor; };

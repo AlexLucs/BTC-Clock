@@ -18,6 +18,10 @@
 // 0.7.5: atualização automática (opção): versão nova detectada é instalada entre 02:00 e 05:00, no máximo
 // uma tentativa automática por dia. Resposta da página que passa de 2 s (navegador que não lê) é cortada:
 // até a 0.7.4 cada parte esperava até 5 s, e um GET /api/log parou o loop 21 s (01/12 19:21).
+// 0.7.8: página: escolha de telas não volta mais por um status antigo (seq + pendente); gráficos comparados como
+//  conjunto. Tamanho (−25 KB): faces intermediárias do preço e da variação derivadas da maior (tela.cpp reduz
+//  por média de área), driver próprio da tela (lcd.h, sem TFT_eSPI), TLS só com P-256, statusHttp no lugar do
+//  sscanf, sem Serial.
 // 0.7.7: Principal com até 3 pares e gráficos livres (período + par, até 3), rodízio agrupado por par;
 // cotação inicial pelo REST; sonda que se ajusta (20 a 60 s); preço com no mínimo 2 casas; abertura do dia
 // por par; constantes da RAM para a flash.
@@ -93,7 +97,7 @@
 //    Config do Wi-Fi do SDK nunca é gravada (persistent false).
 //  - Rede de emergência sempre com WPA2. Interface web sempre com senha.
 //
-// Compilação: core esp8266 3.1.2, TFT_eSPI 2.5.43. FQBN:
+// Compilação: core esp8266 3.1.2 (0.7.8: sem TFT_eSPI; o compilar.sh ainda a baixa, sem usar). FQBN:
 //  esp8266:esp8266:generic:eesz=4M3M,FlashMode=dio,FlashFreq=40,
 //  sdk=nonosdk_190703,xtal=80,ip=lm2n,exception=disabled,ssl=all
 //  (ip=lm2n desde a 0.4.3: lwIP sem encaminhamento/NAT/fragmentação, ~10 KB a menos de flash;
@@ -112,7 +116,7 @@
 #include <Updater.h>                 // 0.6.9: OTA própria (sem a ESP8266HTTPUpdateServer)
 #include <flash_hal.h>               // 0.7.4: FS_start (onde o Updater grava a imagem nova)
 #include "tls_enxuto.h"
-#include <TFT_eSPI.h>
+#include "lcd.h"                      // 0.7.8: driver próprio da tela (no lugar da TFT_eSPI)
 #include <coredecls.h>
 #include <time.h>
 #include <stdarg.h>
@@ -139,7 +143,7 @@ size_t umm_get_oom_count(void);            // pedidos de memória recusados
 // Configuração fixa (a página de configuração entra na fase 4)
 // ---------------------------------------------------------------------------
 #define FW_NOME   "BTC Clock"
-#define FW_VERSAO "0.7.7"
+#define FW_VERSAO "0.7.8"
 
 static const char ADMIN_USER[] = "admin";
 
@@ -268,7 +272,6 @@ static const uint8_t INIT_ORIGINAL[] PROGMEM = {
 // ---------------------------------------------------------------------------
 // Estado
 // ---------------------------------------------------------------------------
-TFT_eSPI tft;
 // 0.6.7: fila de conexões da página limitada no firmware. Com ip=lm2n o lwIP vem sem
 // TCP_LISTEN_BACKLOG (LWIP_FEATURES=0) e o begin(porta, backlog) não tem efeito: as conexões
 // que chegam enquanto o servidor atende outra ficam na lista _unclaimed, cada uma com o pedido
@@ -600,7 +603,6 @@ static void registrarP(PGM_P fmt, ...) {
   va_list ap; va_start(ap, fmt); vsnprintf_P(linha + k, sizeof linha - k, fmt, ap); va_end(ap);
   size_t n = strlen(linha);
   logAnel.acrescentar(linha, n);
-  Serial.println(linha);
 }
 
 // ---------------------------------------------------------------------------
@@ -732,36 +734,19 @@ static void aplicarBrilho(int b) {           // 1..100; 100 = luz de fundo no m�
   analogWrite(PINO_LUZ, 1023 - (1023 * brilhoEfetivo()) / 100);
 }
 
-static void tabelaOriginal() {
-  const uint8_t* p = INIT_ORIGINAL;
-  uint8_t n = pgm_read_byte(p++);
-  while (n--) {
-    uint8_t cmd = pgm_read_byte(p++);
-    uint8_t x = pgm_read_byte(p++);
-    tft.writecommand(cmd);
-    for (uint8_t k = x & 0x7F; k; k--) tft.writedata(pgm_read_byte(p++));
-    if (x & 0x80) {
-      uint8_t ms = pgm_read_byte(p++);
-      delay(ms == 255 ? 500 : ms);
-    }
-  }
-}
-
+// 0.7.8: driver próprio (lcd.h): reset e só a tabela do firmware original (LCMCTRL com XBGR, MADCTL 0x00)
 static void iniciarTela() {
-  tft.init();
-  tft.setRotation(0);                      // MADCTL 0x00 (TFT_RGB_ORDER=1)
-  tabelaOriginal();                        // tabela do firmware original (LCMCTRL com XBGR)
-  tft.setSwapBytes(true);                  // linhas RGB565 do tela.cpp em ordem nativa
-  tft.fillScreen(TFT_BLACK);
+  lcd::iniciar(INIT_ORIGINAL);
+  lcd::preencher(0, 0, 240, 240, 0);
 }
 
 // ---------------------------------------------------------------------------
 // Tela Principal (tela.cpp)
 // ---------------------------------------------------------------------------
 struct SaidaTFT : Saida {
-  void inicio(int x0, int y0, int w, int h) override { tft.startWrite(); tft.setAddrWindow(x0, y0, w, h); }
-  void linha(const uint16_t* px, int w) override { tft.pushPixels(px, w); }
-  void fim() override { tft.endWrite(); }
+  void inicio(int x0, int y0, int w, int h) override { lcd::csBaixo(); lcd::janela(x0, y0, w, h); }
+  void linha(const uint16_t* px, int w) override { lcd::pixels(px, w); }
+  void fim() override { lcd::csAlto(); }
 };
 static SaidaTFT saidaTFT;
 
@@ -903,7 +888,7 @@ static uint16_t corArcoIris(uint32_t i, uint32_t n) {
     case 4: r = x; b = 255; break;           // → magenta
     default: r = 255; b = 255 - x; break;    // → vermelho
   }
-  return tft.color565(r, g, b);
+  return lcd::cor565(r, g, b);
 }
 
 static void agendarProtecao() { protProximaMs = millis() + protMin * 60000UL; }
@@ -951,15 +936,15 @@ static void passoProtecao() {
   }
   if (protVerif) {                             // cores em volta da faixa; o texto pisca (1 s / 0,2 s)
     uint16_t cor = corArcoIris((uint32_t)protPasso % (uint32_t)cores, (uint32_t)cores);
-    tft.fillRect(0, 0, 240, FAIXA_Y0, cor);
-    tft.fillRect(0, FAIXA_Y1 + 1, 240, 239 - FAIXA_Y1, cor);
+    lcd::preencher(0, 0, 240, FAIXA_Y0, cor);
+    lcd::preencher(0, FAIXA_Y1 + 1, 240, 239 - FAIXA_Y1, cor);
     int8_t vis = (millis() - protInicioMs) % PROT_PISCA_MS < PROT_PISCA_ON ? 1 : 0;
     if (vis != protPiscaVisivel) {
       faixaDesenhar(saidaTFT, FAIXA_Y0, FAIXA_Y1, vis ? "Procurando atualizações" : nullptr);
       protPiscaVisivel = vis;
     }
   } else {
-    tft.fillScreen(protPasso < cores ? corArcoIris(protPasso, cores) : protPasso == cores ? TFT_WHITE : TFT_BLACK);
+    lcd::preencher(0, 0, 240, 240, protPasso < cores ? corArcoIris(protPasso, cores) : protPasso == cores ? 0xFFFF : 0x0000);
   }
   protPasso++;
   protPassoMs += PROT_PASSO_MS;
@@ -1615,6 +1600,16 @@ static bool lerBytes(char* dst, size_t n, uint32_t prazo) {
 // ---------------------------------------------------------------------------
 typedef bool (*AoCorpo)(const char* p, size_t n, void* ctx);   // false = parar (erro)
 
+// 0.7.8: "HTTP/1.1 200 OK" → 200 (-1 se não for linha de status); no lugar do sscanf (~2 KB de biblioteca)
+static int statusHttp(const char* l) {
+  if (strncmp_P(l, PSTR("HTTP/"), 5)) return -1;
+  l = strchr(l, ' ');
+  if (!l) return -1;
+  int v = 0, n = 0;
+  for (++l; *l >= '0' && *l <= '9' && n < 3; l++, n++) v = v * 10 + (*l - '0');
+  return n == 3 ? v : -1;
+}
+
 // GET no REST da Binance, corpo entregue em pedaços (chunked ou Content-Length).
 static bool httpGet(const char* host, const char* caminho, AoCorpo aoCorpo, void* ctx, bool manter, const char* nome) {
   uint32_t prazo = millis() + PRAZO_REDE_MS;
@@ -1637,7 +1632,7 @@ static bool httpGet(const char* host, const char* caminho, AoCorpo aoCorpo, void
           rxTls / 1024, tls.registroRecusado());
     goto fim;
   }
-  if (sscanf(lin, "HTTP/%*s %d", &status) != 1) { falha("%s: resposta inválida", nome); goto fim; }
+  if ((status = statusHttp(lin)) < 0) { falha("%s: resposta inválida", nome); goto fim; }
   while (true) {
     int n = lerLinha(lin, sizeof lin, prazo);
     if (n < 0) { falha("%s: cabeçalho incompleto", nome); goto fim; }
@@ -2190,7 +2185,7 @@ static int atuCabecalho(char* loc, size_t locN, long& tam, bool& fechar, bool& c
   static char lin[48];
   if (lerLinha(lin, sizeof lin, prazo) < 0) return -1;
   int status = 0;
-  if (sscanf(lin, "HTTP/%*s %d", &status) != 1) return -1;
+  if ((status = statusHttp(lin)) < 0) return -1;
   if (locN) loc[0] = 0;
   tam = -1; fechar = false; chunked = false;
   if (rangeIni) *rangeIni = -1;
@@ -4363,7 +4358,7 @@ static void loopSeguro() {
 }
 
 void setup() {
-  Serial.begin(115200, SERIAL_8N1, SERIAL_TX_ONLY);   // 0.4.5: só envio (log no USB-TTL); sem o buffer de recepção no heap
+  // 0.7.8: sem Serial (o log fica só no anel e na página; com o USB-TTL ligado nada sai pela UART)
   contarBoot();
   if (modoSeguro) { setupSeguro(); return; }   // 0.7.2
   if (modoAtualizacao) { setupAtualizacao(); return; }   // 0.7.4 (não volta: reinicia no fim)

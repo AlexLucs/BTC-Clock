@@ -49,12 +49,34 @@ static const char* proximoCodigo(const char* s, uint16_t& cod) {
   return s + 1;
 }
 
-static bool acharGlifo(const Face* f, uint16_t cod, GlifoDef& g) {
+static bool acharGlifoFonte(const Face* f, uint16_t cod, GlifoDef& g) {   // como gravado (face de origem)
   for (uint8_t i = 0; i < f->n; i++) {     // poucos glifos por face: busca linear
     lerGlifo(g, &f->g[i]);
     if (g.cod == cod) return true;
   }
   return false;
+}
+
+// 0.7.8: faces derivadas. Uma face com esc > 0 usa os glifos de outra na escala ESCALAS[esc] = num/den;
+// a tinta é reduzida (ou ampliada) por média de área na hora do desenho, linha a linha (desenharRegiao).
+// O bitmap de destino começa em floor(x * num / den); a sobra fica guardada em 1/8 px (ox, oy).
+static inline int pisoDiv(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+static inline int tetoDiv(int a, int b) { return -pisoDiv(-a, b); }
+static void escalaDe(uint8_t esc, int& num, int& den) { num = LER8(&ESCALAS[esc][0]); den = LER8(&ESCALAS[esc][1]); }
+// dimensão de destino a partir da de origem (n px) e da sobra o (1/8 px de origem)
+static inline int dimEscala(int n, int o, int num, int den) { return tetoDiv((n * 8 + o) * num, 8 * den); }
+
+static bool acharGlifo(const Face* f, uint16_t cod, GlifoDef& g) {
+  if (!acharGlifoFonte(f, cod, g)) return false;
+  if (f->esc) {
+    int num, den; escalaDe(f->esc, num, den);
+    int x0 = pisoDiv(g.x * num, den), y0 = pisoDiv(g.y * num, den);
+    int x1 = tetoDiv((g.x + g.w) * num, den), y1 = tetoDiv((g.y + g.h) * num, den);
+    g.x = (int8_t)x0; g.y = (int8_t)y0;
+    g.w = g.w ? (uint8_t)(x1 - x0) : 0; g.h = g.h ? (uint8_t)(y1 - y0) : 0;
+    g.av16 = (uint16_t)((g.av16 * num + den / 2) / den);
+  }
+  return true;
 }
 
 struct Tinta { float esq, dir; int topo, base; bool vazio; };   // em relação à origem (linha de base)
@@ -102,9 +124,10 @@ struct Colocado {
   int16_t x, y;
   int16_t prox;          // próxima linha do glifo a decodificar
   uint16_t resta;        // pixels restantes da sequência atual
-  uint8_t w, h, a;       // a: alfa da sequência atual
-  uint8_t ci;            // cor: índice na paleta da cena (20 B por glifo em vez de 24)
-};
+  uint8_t w, h, a;       // a: alfa da sequência atual; w, h: do bitmap gravado (de origem, se escalado)
+  uint8_t ci;            // cor: índice na paleta da cena (bits 0-3); 0.7.8: escala (bits 4-7, 0 = nenhuma)
+  uint8_t o;             // 0.7.8: sobra da escala em 1/8 px de origem: x nos bits 0-3, y nos 4-7
+};                       // 20 B por glifo (o campo o ocupa o enchimento que já existia)
 
 #define MAX_COLOCADOS 80   // Principal ~45; Gráfico ~75 (topo, período, máx/mín, 4 horários)
 static Colocado cena[MAX_COLOCADOS];
@@ -142,7 +165,7 @@ static void retangulo(int x, int y, int w, int h, Cor cor, uint8_t tracejado = 0
 }
 
 static float colocarTexto(const Face* f, const char* s, float x, float baseY, Cor cor) {
-  GlifoDef g;
+  GlifoDef g, o;
   int by = (int)floorf(baseY + 0.5f);
   while (*s) {
     uint16_t c; s = proximoCodigo(s, c);
@@ -152,7 +175,14 @@ static float colocarTexto(const Face* f, const char* s, float x, float baseY, Co
       k.dados = f->d + g.ofs;
       k.x = (int16_t)floorf(x + g.x + 0.5f);
       k.y = (int16_t)(by + g.y);
-      k.w = g.w; k.h = g.h; k.ci = indiceCor(cor);
+      k.w = g.w; k.h = g.h; k.ci = indiceCor(cor); k.o = 0;
+      if (f->esc) {                              // origem: bitmap gravado e a sobra até o início do destino
+        acharGlifoFonte(f, c, o);
+        int num, den; escalaDe(f->esc, num, den);
+        int ox = ((o.x * num - g.x * den) * 8 + num / 2) / num, oy = ((o.y * num - g.y * den) * 8 + num / 2) / num;
+        if (ox < 0) ox = 0; if (ox > 15) ox = 15; if (oy < 0) oy = 0; if (oy > 15) oy = 15;
+        k.w = o.w; k.h = o.h; k.ci |= (uint8_t)(f->esc << 4); k.o = (uint8_t)(ox | (oy << 4));
+      }
     }
     x += g.av16 / 16.0f;
   }
@@ -219,9 +249,66 @@ static void pularPixels(Leitor& L, uint32_t n) {
   }
 }
 
+// 0.7.8: uma linha (yd, relativa ao topo do destino) de um glifo escalado, misturada em linha565.
+// Linhas de origem lidas em sequência; a que também serve à próxima linha de destino é relida
+// (estado do leitor guardado antes dela e restaurado depois), sem memória fixa por glifo.
+static void misturar(int x, uint8_t a, const Cor& kc);
+static void __attribute__((noinline)) linhaEscalada(Colocado& k, int yd) {
+  int num, den; escalaDe(k.ci >> 4, num, den);
+  const int32_t inv = (int32_t)den * 256 / num;                       // tamanho do pixel de destino (1/256 px de origem)
+  const int ox = k.o & 15, oy = k.o >> 4;
+  const int wd = dimEscala(k.w, ox, num, den);
+  if (wd > 64) return;
+  int32_t Y0 = (int32_t)yd * den * 256 / num - oy * 32, Y1 = Y0 + inv;
+  int r0 = Y0 < 0 ? 0 : (int)(Y0 >> 8), r1 = (int)((Y1 - 1) >> 8);
+  if (r1 >= k.h) r1 = k.h - 1;
+  if (r0 > r1) return;
+  if (k.prox > r0) { k.n = 0; k.resta = 0; k.a = 0; k.prox = 0; }   // só ao começar a região no meio do glifo
+  if (k.prox < r0) { pularPixels(k, (uint32_t)(r0 - k.prox) * k.w); k.prox = (int16_t)r0; }
+  uint32_t acc[64];
+  memset(acc, 0, wd * sizeof acc[0]);
+  uint8_t src[64];
+  bool reler = (Y1 & 255) != 0 && r1 < k.h - 1;                      // a última linha serve à próxima linha de destino
+  uint16_t sn = 0, sr = 0; uint8_t sa = 0;
+  for (int r = r0; r <= r1; r++) {
+    if (r == r1 && reler) { sn = k.n; sr = k.resta; sa = k.a; }
+    for (int c = 0; c < k.w; c++) { if (!k.resta) lerSequencia(k); k.resta--; src[c < 64 ? c : 63] = k.a; }
+    int32_t lo = Y0 > (int32_t)r * 256 ? Y0 : (int32_t)r * 256, hi = Y1 < (int32_t)(r + 1) * 256 ? Y1 : (int32_t)(r + 1) * 256;
+    uint32_t wy = (uint32_t)(hi - lo);
+    for (int j = 0; j < wd; j++) {
+      int32_t X0 = (int32_t)j * den * 256 / num - ox * 32, X1 = X0 + inv;
+      int c0 = X0 < 0 ? 0 : (int)(X0 >> 8), c1 = (int)((X1 - 1) >> 8);
+      if (c1 >= k.w) c1 = k.w - 1;
+      uint32_t soma = 0;
+      for (int c = c0; c <= c1; c++) {
+        if (!src[c]) continue;
+        int32_t a0 = X0 > c * 256 ? X0 : c * 256, a1 = X1 < (c + 1) * 256 ? X1 : (c + 1) * 256;
+        soma += (uint32_t)(a1 - a0) * src[c];
+      }
+      acc[j] += soma * wy >> 8;
+    }
+  }
+  if (reler) { k.n = sn; k.resta = sr; k.a = sa; k.prox = (int16_t)r1; } else k.prox = (int16_t)(r1 + 1);
+  const uint32_t area = (uint32_t)inv * inv >> 8;
+  for (int j = 0; j < wd; j++) {
+    uint32_t a = (acc[j] + area / 2) / area;
+    if (a) misturar(k.x + j, (uint8_t)(a > 15 ? 15 : a), paleta[k.ci & 15]);
+  }
+}
+
+static void misturar(int x, uint8_t a, const Cor& kc) {
+  if (x < 0 || x >= W) return;
+  uint16_t d = linha565[x];
+  int r = d >> 11, g = (d >> 5) & 63, b = d & 31;
+  r += ((kc.r >> 3) - r) * a / 15;
+  g += ((kc.g >> 2) - g) * a / 15;
+  b += ((kc.b >> 3) - b) * a / 15;
+  linha565[x] = (uint16_t)((r << 11) | (g << 5) | b);
+}
+
 static void desenharRegiao(Saida& s, int y0, int y1) {
   for (uint8_t i = 0; i < nCena; i++) {
-    cena[i].n = 0; cena[i].resta = 0; cena[i].a = 0; cena[i].prox = cena[i].y;
+    cena[i].n = 0; cena[i].resta = 0; cena[i].a = 0; cena[i].prox = (cena[i].ci >> 4) ? 0 : cena[i].y;
   }
   s.inicio(0, y0, W, y1 - y0 + 1);
   for (int y = y0; y <= y1; y++) {
@@ -236,6 +323,11 @@ static void desenharRegiao(Saida& s, int y0, int y1) {
     }
     for (uint8_t i = 0; i < nCena; i++) {
       Colocado& k = cena[i];
+      if (k.ci >> 4) {                       // 0.7.8: glifo de face escalada
+        int num, den; escalaDe(k.ci >> 4, num, den);
+        if (y >= k.y && y < k.y + dimEscala(k.h, k.o >> 4, num, den)) linhaEscalada(k, y - k.y);
+        continue;
+      }
       if (y < k.y || y >= k.y + k.h) continue;
       const Cor& kc = paleta[k.ci];
       const int cr = kc.r >> 3, cg = kc.g >> 2, cb = kc.b >> 3;

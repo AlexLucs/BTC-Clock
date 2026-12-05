@@ -33,9 +33,9 @@ static inline uint32_t aleatorio() { return ESP.random(); }
 #endif
 
 // ---------------------------------------------------------------------------
-// Curvas: só P-256 e X25519 (a BearSSL anuncia as curvas de supported_curves)
+// Curvas: só P-256 (0.7.8: a X25519 saiu, ~3 KB; a Binance e o GitHub aceitam P-256)
 // ---------------------------------------------------------------------------
-static const br_ec_impl* ecDe(int c) { return c == BR_EC_curve25519 ? &br_ec_c25519_m15 : &br_ec_p256_m15; }
+static inline const br_ec_impl* ecDe(int) { return &br_ec_p256_m15; }
 static const unsigned char* ecGerador(int c, size_t* n) { return ecDe(c)->generator(c, n); }
 static const unsigned char* ecOrdem(int c, size_t* n) { return ecDe(c)->order(c, n); }
 static size_t ecXoff(int c, size_t* n) { return ecDe(c)->xoff(c, n); }
@@ -50,7 +50,7 @@ static uint32_t ecMuladd(unsigned char* A, const unsigned char* B, size_t len, c
   return ecDe(c)->muladd(A, B, len, x, xlen, y, ylen, c);
 }
 static const br_ec_impl EC_ENXUTO = {
-  (uint32_t)((1u << BR_EC_secp256r1) | (1u << BR_EC_curve25519)),
+  (uint32_t)(1u << BR_EC_secp256r1),
   ecGerador, ecOrdem, ecXoff, ecMul, ecMulgen, ecMuladd
 };
 
