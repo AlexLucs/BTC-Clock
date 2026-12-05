@@ -26,6 +26,7 @@ static uint32_t agoraParede() { return paredeAgora > 1700000000 ? paredeAgora : 
 #define PSTR(x) x
 static std::vector<std::string> logs;
 #define registrar(f, ...) registrarP(f, ##__VA_ARGS__)
+#define registrarD registrar                 // 0.7.9: no teste, como no desenvolvimento
 static void registrarP(const char* fmt, ...) {
   char b[200]; va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
   logs.push_back(b);

@@ -12,6 +12,18 @@
 #include <stdint.h>
 #include <string.h>
 
+#if defined(PRODUCAO) && PRODUCAO
+// 0.7.9: produção: estatísticas vazias (sem memória; as chamadas somem). O Diagnóstico não existe lá.
+template <uint8_t NB>
+struct Estat {
+  static constexpr int32_t minv = 0, maxv = 0;
+  constexpr Estat(int32_t, int32_t) {}
+  void zerar() {}
+  void add(int32_t) {}
+  bool vazio() const { return true; }
+  int32_t quantil(uint16_t) const { return 0; }
+};
+#else
 template <uint8_t NB>
 struct Estat {
   uint16_t c[NB];
@@ -76,3 +88,4 @@ struct Estat {
     return maxv;
   }
 };
+#endif

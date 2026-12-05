@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-# Uso: py simulador_web.py <porta> <pagina.html>; ajustes por ctl<porta>.json (atraso, podar, keepalive, n503); métricas em met<porta>.json
+# Uso: py simulador_web.py <porta> <pagina.html>; ajustes por ctl<porta>.json (atraso, podar, keepalive, n503, producao); métricas em met<porta>.json
 """Simulador do servidor web do BTC Clock: aceita todas as conexões na hora (como a lista _unclaimed
 do lwIP) e atende uma por vez (como o ESP8266WebServer), com keep-alive de 2 s ocioso (fechado se
 outra conexão espera), atraso por resposta, poda opcional e 503 forçado. Registra métricas em JSON."""
 import socket, threading, time, json, sys, os, select, urllib.parse
 PORTA=int(sys.argv[1]); PAG=sys.argv[2]
-cfg=dict(atraso=0.15, podar=0, keepalive=1, n503=0)
+cfg=dict(atraso=0.15, podar=0, keepalive=1, n503=0, producao=0)
 met=dict(conexoes=0, max_espera=0, cortadas=0, pedidos=[], max_simult=0)
 pend=[]; lk=threading.Lock(); simult=[0]
 def aceitar(ls):
@@ -28,7 +28,7 @@ def resp(c,cod,tipo,corpo,ka):
     if isinstance(corpo,str): corpo=corpo.encode()
     txt={200:'OK',503:'Service Unavailable',404:'Not Found',400:'Bad Request',409:'Conflict',502:'Bad Gateway'}[cod]
     c.sendall(f"HTTP/1.1 {cod} {txt}\r\nContent-Type: {tipo}\r\nContent-Length: {len(corpo)}\r\nConnection: {'keep-alive' if ka else 'close'}\r\n\r\n".encode()+corpo)
-STATUS=dict(versao='BTC Clock 0.7.6',par='BTC/BRL',princ='BTCBRL',graf='6h:BTCBRL,1d:BTCBRL',ws_sonda_s=20,par_d0='BTC/BRL · R$ 334.213 · -0,87% · 1.234 cotações',cfg='salva',cfg_igual=1,wifi_cfg='TITAN N',protecao='Próxima passada em 180 min.',cpu_medida=80,cpu_mhz=80,brilho=60,brilho_ef=60,
+STATUS=dict(versao='BTC Clock 0.7.9',producao=0,atu_chave='fdaec416ab0659cd',par='BTC/BRL',princ='BTCBRL',graf='6h:BTCBRL,1d:BTCBRL',ws_sonda_s=20,par_d0='BTC/BRL · R$ 334.213 · -0,87% · 1.234 cotações',cfg='salva',cfg_igual=1,wifi_cfg='TITAN N',protecao='Próxima passada em 180 min.',cpu_medida=80,cpu_mhz=80,brilho=60,brilho_ef=60,
  dur_principal=13,dur_grafico=30,prot_min=60,prot_s=3,ws_pref=0,hist_pref=0,dns_ip='9.9.9.9',liga_principal=1,var_dia_liga=1,intercalar=1,
  periodos='6h, 7d',liga_grafico=1,prot_liga=1,cotacao='R$ 334.213',idade_s=1,hora='29/11 20:00:00',ntp=1,heap_oom=0,web_recusa='por memória 0 · conexões a mais cortadas 0',
  # 0.7.2: atualização
@@ -63,13 +63,14 @@ def atender(c):
         if cfg['n503']>0 and rota!='/':
             cfg['n503']-=1; resp(c,503,'text/plain; charset=utf-8','relógio com pouca memória; tente de novo',ka)
         elif rota=='/': resp(c,200,'text/html; charset=utf-8',open(PAG,'rb').read(),ka)
-        elif rota=='/api/status': resp(c,200,'application/json',json.dumps(STATUS),ka)
+        elif rota=='/api/status':                    # 0.7.9: variante pelo ctl (producao=1)
+            st=dict(STATUS); st['producao']=cfg['producao']
+            if cfg['producao']: st['versao']+=' P'
+            resp(c,200,'application/json',json.dumps(st),ka)
         elif rota=='/api/log': resp(c,200,'text/plain; charset=utf-8','[29/11 20:00:00] linha\n',ka)
         elif rota=='/api/senha': resp(c,200,'text/plain; charset=utf-8','abcd-efgh-jkmn',ka)
         elif rota in ('/api/principal','/api/graficos'):
             cod,t=api_telas(rota,urllib.parse.parse_qs(cam.partition('?')[2])); resp(c,cod,'text/plain; charset=utf-8',t,ka)
-        elif rota=='/api/periodo':
-            STATUS['periodos']=', '.join(urllib.parse.parse_qs(cam.partition('?')[2]).get('p',[''])[0].split(',')); resp(c,200,'text/plain; charset=utf-8','ok',ka)
         elif rota=='/api/dns':
             ip=urllib.parse.parse_qs(cam.partition('?')[2]).get('ip',[''])[0]; STATUS['dns_ip']=ip or '9.9.9.9'
             resp(c,200,'text/plain; charset=utf-8',(ip or '9.9.9.9')+' respondeu em 40 ms; em uso',ka)

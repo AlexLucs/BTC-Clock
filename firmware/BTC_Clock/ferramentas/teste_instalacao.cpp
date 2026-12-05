@@ -18,6 +18,7 @@
 #define vsnprintf_P vsnprintf
 #define strcasecmp_P strcasecmp
 #define strncmp_P strncmp
+#define strcmp_P strcmp
 #define FW_VERSAO "0.7.4"
 #define CFG_VERSAO 1
 #define PRAZO_REDE_MS 6000
@@ -33,6 +34,7 @@ static uint32_t agoraMs = 0;
 static uint32_t millis() { return agoraMs += 1; }
 static void delay(uint32_t ms) { agoraMs += ms; }
 static void yield() {}
+#define registrarD registrar                 // 0.7.9
 static void registrar(const char* f, ...) { va_list a; va_start(a, f); printf("    [log] "); vprintf(f, a); printf("\n"); va_end(a); }
 static void telaAtu(const char*, const char*) {}
 struct Str { std::string s; const char* c_str() const { return s.c_str(); } };
@@ -81,6 +83,7 @@ typedef Tls TlsEnxuto;
 static Tls tls;
 static char trabalho[320], ultimoErro[112] = "erro de TLS simulado", atuErro[80], ghHostB[64];
 static bool atuTeste = false, tlsAtu = false;
+static bool atuAlvoP = false, atuTrocaVar = false;   // 0.7.9
 static const char GH_HOST[] = "github.com";
 static uint32_t ipHost[12]; static uint8_t nivelHost[12];
 static uint8_t indiceHost(const char*) { return 0; }
@@ -146,6 +149,17 @@ int main() {
   corromperFlashEm = (int)(FS_START_REAL - ((bin.size() + 4095) & ~4095u)) + 123457; rodar("flash relida diferente (gravação ruim)", false); corromperFlashEm = -1;
   { Manifesto s = manifestoDoTeste; strcpy(manifestoDoTeste.versao, "0.7.4"); rodar("versão publicada igual à instalada", false);
     strcpy(manifestoDoTeste.versao, "0.7.3"); rodar("versão publicada mais velha", false); manifestoDoTeste = s; }
+  // 0.7.9: variante
+  { Manifesto s = manifestoDoTeste; strcpy(manifestoDoTeste.arquivo, "BTC_Clock_0.7.5_P.bin");
+    rodar("manifesto de produção num pedido de desenvolvimento", false);
+    atuAlvoP = true; strcpy(manifestoDoTeste.arquivo, "BTC_Clock_0.7.5.bin");
+    rodar("manifesto de desenvolvimento num pedido de produção", false); atuAlvoP = false; manifestoDoTeste = s; }
+  { Manifesto s = manifestoDoTeste; strcpy(manifestoDoTeste.versao, "0.7.4"); atuTrocaVar = true; atuAlvoP = true;
+    strcpy(manifestoDoTeste.arquivo, "BTC_Clock_0.7.4_P.bin");
+    rodar("troca de variante aceita a mesma versão", true);
+    strcpy(manifestoDoTeste.versao, "0.7.3"); strcpy(manifestoDoTeste.arquivo, "BTC_Clock_0.7.3_P.bin");
+    rodar("troca de variante recusa versão mais velha", false);
+    atuTrocaVar = false; atuAlvoP = false; manifestoDoTeste = s; }
   { uint32_t t = ESP.livre; ESP.livre = 400000; rodar("maior que o espaço da OTA", false); ESP.livre = t; }
   { Manifesto s = manifestoDoTeste; manifestoDoTeste.config = 2; rodar("configuração incompatível", false); manifestoDoTeste = s; }
   obterOk = false; rodar("manifesto falhou", false); obterOk = true;

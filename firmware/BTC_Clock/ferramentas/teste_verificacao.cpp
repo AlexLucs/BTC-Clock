@@ -15,6 +15,7 @@
 #define PSTR(s) (s)
 #define PGM_P const char*
 #define strcpy_P strcpy
+#define strcat_P strcat
 #define snprintf_P snprintf
 #define vsnprintf_P vsnprintf
 #define strcasecmp_P strcasecmp
@@ -53,8 +54,13 @@ static Tls tls;
 static char trabalho[320], ultimoErro[112], atuErro[80], ghHostB[64];
 static bool atuTeste = false;
 static const char GH_HOST[] = "github.com";
-static const char GH_ESTAVEL[] = "/AlexLucs/BTC-Clock/releases/latest/download/manifest.txt";
-static const char GH_TESTE[] = "/AlexLucs/BTC-Clock/releases/download/teste/manifest.txt";
+// 0.7.9: no firmware são prefixos; o nome do manifesto (manifest.txt ou manifest_p.txt) vem da variante
+static const char GH_ESTAVEL_P[] = "/AlexLucs/BTC-Clock/releases/latest/download/";
+static const char GH_TESTE_P[] = "/AlexLucs/BTC-Clock/releases/download/teste/";
+#define GH_ESTAVEL GH_ESTAVEL_P
+#define GH_TESTE GH_TESTE_P
+static const std::string EST = std::string(GH_ESTAVEL_P) + "manifest.txt", TST = std::string(GH_TESTE_P) + "manifest.txt";
+static bool atuAlvoP = false;
 static uint32_t ipHost[12]; static uint8_t nivelHost[12];
 static uint8_t indiceHost(const char*) { return 0; }
 static std::map<std::string, int> conexoes;
@@ -90,7 +96,7 @@ int main() {
   std::string c;
   printf("Cadeia real: latest -> tag -> servidor de arquivos\n");
   { bool r = rodar([](const std::string& h, const std::string& cam) -> std::string {
-      if (h == "github.com" && cam == GH_ESTAVEL) return cabGrande(302, "https://github.com/AlexLucs/BTC-Clock/releases/download/v0.7.3/manifest.txt");
+      if (h == "github.com" && cam == EST) return cabGrande(302, "https://github.com/AlexLucs/BTC-Clock/releases/download/v0.7.3/manifest.txt");
       if (h == "github.com" && cam == "/AlexLucs/BTC-Clock/releases/download/v0.7.3/manifest.txt") return cabGrande(302, ASSET);
       if (h == "release-assets.githubusercontent.com" && cam == ASSET.substr(ASSET.find("/github-production"))) return ok200(MAN);
       return "HTTP/1.1 500 X\r\nContent-Length: 0\r\n\r\n"; }, c);
@@ -101,7 +107,11 @@ int main() {
   printf("Canal de teste\n");
   { atuTeste = true; std::string pedido;
     bool r = rodar([&](const std::string& h, const std::string& cam) -> std::string { pedido = cam; return ok200(MAN); }, c);
-    atuTeste = false; ok(r && pedido == GH_TESTE, "pede releases/download/teste/manifest.txt"); }
+    atuTeste = false; ok(r && pedido == TST, "pede releases/download/teste/manifest.txt"); }
+  printf("Variante de produção (0.7.9)\n");
+  { atuAlvoP = true; std::string pedido;
+    bool r = rodar([&](const std::string& h, const std::string& cam) -> std::string { pedido = cam; return ok200(MAN); }, c);
+    atuAlvoP = false; ok(r && pedido == std::string(GH_ESTAVEL_P) + "manifest_p.txt", "produção pede releases/latest/download/manifest_p.txt"); }
   printf("Erros\n");
   { bool r = rodar([](const std::string&, const std::string&) -> std::string { return cabGrande(404, ""); }, c);
     ok(!r && strstr(atuErro, "nenhuma versão publicada"), "404: nenhuma versão publicada"); printf("    %s\n", atuErro); }
@@ -120,11 +130,11 @@ int main() {
     ok(!r && strstr(atuErro, "sem Location"), "302 sem Location: recusado"); }
   printf("Variações do servidor\n");
   { bool r = rodar([](const std::string& h, const std::string& cam) -> std::string {
-      if (cam == GH_ESTAVEL) return cabGrande(302, "/AlexLucs/BTC-Clock/releases/download/v0.7.3/manifest.txt", true);
+      if (cam == EST) return cabGrande(302, "/AlexLucs/BTC-Clock/releases/download/v0.7.3/manifest.txt", true);
       return ok200(MAN); }, c);
     ok(r && c == MAN && conexoes["github.com"] == 2, "Location relativo com Connection: close: reconecta"); }
   { bool r = rodar([](const std::string& h, const std::string& cam) -> std::string {
-      if (cam == GH_ESTAVEL) return "HTTP/1.1 302 Found\nLocation: " + ASSET + "\nContent-Length: 0\n\n";   // sem \r
+      if (cam == EST) return "HTTP/1.1 302 Found\nLocation: " + ASSET + "\nContent-Length: 0\n\n";   // sem \r
       return ok200(MAN); }, c);
     ok(r && c == MAN, "linhas só com \\n (sem \\r)"); }
   { bool r = rodar([](const std::string&, const std::string&) -> std::string { return ok200(MAN, "X-Linha-Sem-Dois-Pontos\r\n"); }, c);

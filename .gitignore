@@ -19,3 +19,7 @@ __pycache__/
 *.pyc
 firmware/BTC_Clock/ferramentas/_*.h
 *.ppm
+
+# Simulador da página (0.7.9: eram versionados por engano)
+firmware/BTC_Clock/ferramentas/met*.json
+firmware/BTC_Clock/ferramentas/ctl*.json

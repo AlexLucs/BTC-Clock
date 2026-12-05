@@ -15,6 +15,7 @@ static uint32_t agoraMs = 0;
 static uint32_t millis() { return agoraMs; }
 static std::vector<std::string> LOG;
 #define registrar(f, ...) registrarP(f, ##__VA_ARGS__)
+#define registrarD registrar                 // 0.7.9: no teste, como no desenvolvimento
 static void registrarP(const char* f, ...) { char b[200]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); LOG.push_back(b); printf("  [%7.1f min] %s\n", agoraMs / 60000.0, b); }
 struct { void stop() {} } tls;
 struct { uint32_t random() { return 12345; } } ESP;

@@ -2,24 +2,26 @@
 # compilar.sh - compila um sketch do relógio com o ambiente fixado do projeto.
 # Usado pelo GitHub Actions e para conferir builds (deve dar o mesmo MD5).
 #
-# Uso: build/compilar.sh <pasta do ambiente> <pasta do sketch> <pasta de saída> [ssl]
+# Uso: build/compilar.sh <pasta do ambiente> <pasta do sketch> <pasta de saída> [ssl] [variante]
 #   ssl: "all" (BTC Clock, padrão) ou "basic" (Atualizador)
+#   variante (0.7.9): "dev" (padrão) ou "prod". Na produção o sketch é copiado para <ambiente>/variante_prod/
+#   e as opções do build.opt (no <sketch>.ino.globals.h) trocam UMM_INFO/UMM_STATS_FULL por -DPRODUCAO=1
+#   (o heap volta aos padrões do core). Mesmo caminho sempre: o MD5 continua reproduzível.
 #
 # Ambiente fixado (não mudar sem rever a reprodutibilidade):
-#   arduino-cli 1.1.1 · core esp8266 3.1.2 (do GitHub, com get.py) · TFT_eSPI V2.5.43
+#   arduino-cli 1.1.1 · core esp8266 3.1.2 (do GitHub, com get.py). 0.7.9: sem TFT_eSPI (driver próprio desde a 0.7.8)
 set -euo pipefail
 
 AMB="$(mkdir -p "$1" && cd "$1" && pwd)"
 SKETCH="$(cd "$2" && pwd)"
 SAIDA="$(mkdir -p "$3" && cd "$3" && pwd)"
 SSL="${4:-all}"
+VARIANTE="${5:-dev}"
 
 CLI_VER=1.1.1
 CORE_TAG=3.1.2
-TFT_TAG=V2.5.43
 
 HW="$AMB/user/hardware/esp8266com/esp8266"
-LIBS="$AMB/user/libraries"
 CLI="$AMB/arduino-cli"
 
 if [ ! -x "$CLI" ]; then
@@ -36,12 +38,6 @@ if [ ! -f "$HW/platform.txt" ]; then
   (cd "$HW/tools" && python3 get.py >/dev/null)
 fi
 
-if [ ! -d "$LIBS/TFT_eSPI" ]; then
-  echo "== TFT_eSPI $TFT_TAG"
-  mkdir -p "$LIBS"
-  git clone -q --depth 1 --branch "$TFT_TAG" https://github.com/Bodmer/TFT_eSPI.git "$LIBS/TFT_eSPI"
-fi
-
 # ctags vazio: o código declara as funções antes do uso. O arduino-cli baixa o ctags de verdade quando
 # consegue (no GitHub Actions consegue) e os protótipos que ele gera ficam antes dos tipos: erro de
 # compilação. Os dois caminhos apontam para o vazio, com ou sem o ctags baixado.
@@ -56,11 +52,23 @@ directories:
   user: $AMB/user
 EOF
 
+if [ "$VARIANTE" = "prod" ]; then
+  NOME="$(basename "$SKETCH")"
+  rm -rf "$AMB/variante_prod"; mkdir -p "$AMB/variante_prod"
+  cp -r "$SKETCH" "$AMB/variante_prod/$NOME"
+  SKETCH="$AMB/variante_prod/$NOME"
+  G="$SKETCH/$NOME.ino.globals.h"
+  grep -q -- "-DUMM_STATS_FULL=1" "$G" || { echo "build.opt sem UMM_STATS_FULL: variante prod não aplicada"; exit 1; }
+  sed -i -e '/^-DUMM_INFO=1$/d' -e 's/^-DUMM_STATS_FULL=1$/-DPRODUCAO=1/' "$G"
+elif [ "$VARIANTE" != "dev" ]; then
+  echo "variante desconhecida: $VARIANTE (dev ou prod)"; exit 1
+fi
+
 FQBN="esp8266com:esp8266:generic:eesz=4M3M,FlashMode=dio,FlashFreq=40,sdk=nonosdk_190703,xtal=80,ip=lm2n,exception=disabled,ssl=$SSL"
-echo "== compilando $(basename "$SKETCH") ($FQBN)"
+echo "== compilando $(basename "$SKETCH") [$VARIANTE] ($FQBN)"
 "$CLI" --config-file "$AMB/cli.yaml" compile --fqbn "$FQBN" \
   --build-property "build.float=" \
-  --build-path "$AMB/build_$(basename "$SKETCH")" \
+  --build-path "$AMB/build_$(basename "$SKETCH")$([ "$VARIANTE" = prod ] && echo _prod)" \
   --output-dir "$SAIDA" "$SKETCH"
 
 BIN="$SAIDA/$(basename "$SKETCH").ino.bin"
