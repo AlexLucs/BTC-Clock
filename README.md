@@ -2,6 +2,16 @@
 
 O **BTC Clock** é um relógio que funciona como painel de criptomoedas: mostra a cotação do BTC em reais ou de outros pares da Binance (até 3 ao mesmo tempo, como ETH/BRL ou BTC/USDT), a variação em 24 h ou no dia e até 3 gráficos de velas, tudo em rodízio. Funciona sozinho, sem computador ligado, e se atualiza pelo GitHub.
 
+Existe em duas variantes, com as mesmas funções e a mesma configuração:
+
+| | **Estável** (recomendada) | **Desenvolvimento** |
+|---|---|---|
+| Para quem | uso normal | quem testa versões novas antes de liberadas |
+| Recebe | a versão marcada como *latest* no GitHub | a versão mais nova publicada, antes de liberada |
+| Diagnóstico na página | não (menos memória e firmware menor) | sim (memória, conexões, desempenho, log detalhado) |
+| Arquivo | `BTC_Clock_x.y.z.bin` | `BTC_Clock_x.y.z_dev.bin` |
+| Versão mostrada | `0.8.0` | `0.8.0 dev` |
+
 ---
 
 ## Requisitos
@@ -10,7 +20,7 @@ O **BTC Clock** é um relógio que funciona como painel de criptomoedas: mostra 
 - **Wi-Fi 2,4 GHz** com acesso à internet. Pode ser a rede principal ou a de convidados. Muitos roteadores isolam os aparelhos da rede de convidados, o que impede o acesso à página do relógio. Nesse caso, desligue o isolamento (opção com nomes como *isolamento de clientes* ou *AP isolation*) ou use a **rede principal**.
 - **Computador ou celular** com navegador, conectado à **mesma rede** do relógio, para a configuração.
 - **Nunca coloque o relógio na DMZ nem o exponha diretamente à internet.** A página tem senha, mas é HTTP simples e foi feita só para a rede local.
-- Recomendado: reservar um IP fixo para o relógio no roteador (reserva de DHCP pelo MAC, que aparece no Diagnóstico da página). O relógio também atende por `http://btc-clock.local`; se esse endereço não funcionar na sua rede, acesse pelo IP.
+- Recomendado: reservar um IP fixo para o relógio no roteador (reserva de DHCP pelo MAC, que aparece na lista de aparelhos do roteador e, na variante Desenvolvimento, no Diagnóstico da página). O relógio também atende por `http://btc-clock.local`; se esse endereço não funcionar na sua rede, acesse pelo IP.
 
 ## Primeiro uso
 
@@ -38,7 +48,7 @@ Nenhuma das formas exige abrir o aparelho:
 
 ## Usando a página de configuração
 
-**Regra geral:** cada ajuste vale **na hora**, sem botão de aplicar. Para que continue valendo depois de reiniciar ou de faltar energia, toque em **Salvar configuração** na barra do topo, que mostra se há mudanças não salvas.
+**Regra geral:** cada ajuste vale **na hora**, sem botão de aplicar. Para que continue valendo depois de reiniciar ou de faltar energia, toque em **Salvar configuração** na barra do topo, que mostra se há mudanças não salvas. Nos campos de número, o relógio recebe o valor 1 s depois do último clique ou tecla; enquanto você ajusta, a página não troca o que está no campo.
 
 ### Barra do topo
 - **Salvar configuração:** grava tudo o que foi mudado.
@@ -78,8 +88,9 @@ Normalmente não é preciso mexer. Dá para escolher o servidor preferido da cot
 - Uma passada rápida por todas as cores na tela inteira (~10 s), para evitar marcas na tela. Ligue, escolha o intervalo em minutos e use **Testar agora** para ver.
 
 ### Log e Status
-- **Log:** os últimos acontecimentos (conexões, atualizações, configuração salva).
-- **Status:** resumo do que está na tela, da cotação de cada par em uso e do estado da conexão; o **Diagnóstico**, recolhível, tem memória, rede, sinal do Wi-Fi e desempenho. **Zerar estatísticas** recomeça as medições.
+- **Log:** os últimos acontecimentos. Na Estável, só os eventos (partida, rede, senha, configuração salva, atualizações, gravação de firmware); no Desenvolvimento, também conexões, histórico e servidores.
+- **Status:** resumo do que está na tela, da cotação de cada par em uso e do estado da conexão.
+- **Diagnóstico** (só no Desenvolvimento), recolhível: memória, conexões, rede, sinal do Wi-Fi e desempenho. **Zerar estatísticas** recomeça as medições.
 
 ### Sistema
 - **Atualizar firmware:** gravação manual de um arquivo `.bin` (veja abaixo).
@@ -93,14 +104,21 @@ Na seção **Atualizações (GitHub)**:
 - **Verificar atualizações (uma vez por dia):** ligada por padrão. A verificação acontece durante a proteção de tela, com a faixa *Procurando atualizações* piscando. **Verificar agora** faz na hora.
 - **Instalar agora** (no aviso do topo): o relógio reinicia, baixa e confere a versão nova mostrando o andamento na tela e reinicia nela em alguns minutos. A configuração e a senha são mantidas.
 - **Atualização automática:** desligada por padrão. Ligada, instala sozinho a versão nova entre **02:00 e 05:00**, com no máximo uma tentativa por dia.
-- **Canal:** *estável* (versões liberadas) ou *teste* (versões novas, antes de liberadas).
+- **Variante:** mostra se o relógio está na **Estável** ou no **Desenvolvimento**. A variante decide de onde vêm as versões novas: a Estável recebe a versão *latest*; o Desenvolvimento, a mais nova publicada. Cada uma só instala a própria variante.
 - Depois de mudar essas opções, **salve a configuração**.
+
+### Trocar de variante
+
+A configuração salva, a senha e o Wi-Fi valem nas duas variantes: trocar não perde nada.
+
+- **Do Desenvolvimento para a Estável:** em **Atualizações → Variante**, toque em **Passar à Estável**. O relógio instala a versão *latest*, pelo mesmo caminho seguro das atualizações. Se a *latest* for mais velha que a instalada, nada muda e a página avisa.
+- **Da Estável para o Desenvolvimento:** é manual. Baixe o `BTC_Clock_x.y.z_dev.bin` de uma [release](https://github.com/AlexLucs/BTC-Clock/releases) e grave em **Sistema → Atualizar firmware** (veja *Atualização manual*).
 
 Se algo falhar (internet, assinatura, espaço), nada é gravado e o relógio volta ao firmware que já estava. A única etapa sensível é a cópia final, de poucos segundos: **não tire o relógio da tomada enquanto a tela de instalação estiver ativa.** O resultado da última instalação aparece no log e na página.
 
 ### Atualização manual
 
-Em **Sistema → Atualizar firmware** (`http://<IP>/update`), escolha o `.bin` de uma [release](https://github.com/AlexLucs/BTC-Clock/releases) e confirme. A página informa o maior arquivo aceito e recusa arquivos inválidos ou a versão já instalada. Não desligue o relógio durante a gravação.
+Em **Sistema → Atualizar firmware** (`http://<IP>/update`), escolha o `.bin` de uma [release](https://github.com/AlexLucs/BTC-Clock/releases) e confirme: `BTC_Clock_x.y.z.bin` para a Estável ou `BTC_Clock_x.y.z_dev.bin` para o Desenvolvimento. A página informa o maior arquivo aceito e recusa arquivos inválidos ou a mesma versão e variante já instalada. Não desligue o relógio durante a gravação.
 
 ## Se algo der errado
 
