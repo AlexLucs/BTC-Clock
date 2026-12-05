@@ -105,7 +105,7 @@ def montar(args, ch):
     if not versao_ok(args.versao):
         raise SystemExit("Versão deve ser x.y.z.")
     # 0.8.0: variante pelo nome na release: "..._dev.bin" = Desenvolvimento ("BTC Clock x.y.z dev" no binário);
-    # sem sufixo (ou "_P.bin", só a cópia de transição para as 0.7.9 P) = Estável ("BTC Clock x.y.z"). O relógio
+    # sem sufixo = Estável ("BTC Clock x.y.z"). O relógio
     # também confere o nome: um manifesto de uma variante nunca aponta para o arquivo da outra.
     dev = (args.arquivo or os.path.basename(args.bin)).endswith("_dev.bin")
     texto_v = "BTC Clock %s%s" % (args.versao, " dev" if dev else "")

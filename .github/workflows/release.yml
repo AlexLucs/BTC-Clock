@@ -5,12 +5,10 @@
 #  2. confere a versão escrita em cada .bin ("BTC Clock X" / "BTC Clock X dev") e, se houver, o MD5 esperado
 #     (firmware/md5_esperado.txt: linhas "X <md5>" e "Xdev <md5>")
 #  3. assina manifest.txt (Estável) e manifest_dev.txt (Desenvolvimento) com o segredo BTC_CLOCK_CHAVE e
-#     confere com a chave pública do repositório. Transição: manifest_p.txt + BTC_Clock_X_P.bin (cópia da
-#     Estável) para os relógios com a 0.7.9 de produção, que só leem esse manifesto. Tirar quando nenhum restar.
-#  A Estável recebe pela release "latest"; o Desenvolvimento, pela release "teste".
-#  4. cria a release vX.Y.Z como PRÉ-RELEASE (o relógio no canal estável ainda não a vê)
-#     e refaz a release "teste" (canal de teste) com os mesmos arquivos
-# Para liberar no canal estável: na página da release, desmarcar "Set as a pre-release" e marcar "Set as the latest release".
+#     confere com a chave pública do repositório.
+#  4. cria a release vX.Y.Z como PRÉ-RELEASE (a Estável ainda não a vê) e refaz a release "teste"
+#     (de onde o Desenvolvimento recebe) com os mesmos arquivos
+# A Estável recebe pela release "latest". Para liberar: na página da release, desmarcar "Set as a pre-release" e marcar "Set as the latest release".
 name: Release
 
 on:
@@ -89,7 +87,6 @@ jobs:
           }
           conferir out/BTC_Clock.ino.bin "BTC Clock $VER" "$VER" "BTC_Clock_$VER.bin"
           conferir out_dev/BTC_Clock.ino.bin "BTC Clock $VER dev" "${VER}dev" "BTC_Clock_${VER}_dev.bin"
-          cp "out/BTC_Clock_$VER.bin" "out/BTC_Clock_${VER}_P.bin"   # transição (0.7.9 de produção)
           git archive --format=zip -o "out/BTC_Clock_${VER}_fonte.zip" HEAD firmware/BTC_Clock
 
       - name: Assinar e conferir o manifesto
@@ -99,14 +96,14 @@ jobs:
         run: |
           VER="${{ steps.v.outputs.ver }}"
           [ -n "$BTC_CLOCK_CHAVE" ] || { echo "Segredo BTC_CLOCK_CHAVE ausente"; exit 1; }
-          for V in "" "_dev" "_P"; do
-            M=out/manifest$(echo "$V" | tr 'P' 'p').txt
+          for V in "" "_dev"; do
+            M=out/manifest$V.txt
             python3 ferramentas/assinar.py "out/BTC_Clock_$VER$V.bin" --versao "$VER" \
               --arquivo "BTC_Clock_$VER$V.bin" --notas "$NOTAS" -o "$M"
             python3 ferramentas/assinar.py --conferir "$M" \
               --publica ferramentas/chave_publica.pem --bin "out/BTC_Clock_$VER$V.bin"
           done
-          ls -l out/manifest.txt out/manifest_dev.txt out/manifest_p.txt
+          ls -l out/manifest.txt out/manifest_dev.txt
 
       - name: Publicar (pré-release) e canal de teste
         env:
@@ -115,7 +112,6 @@ jobs:
         run: |
           VER="${{ steps.v.outputs.ver }}"
           ARQS="out/BTC_Clock_$VER.bin out/BTC_Clock_${VER}_dev.bin out/BTC_Clock_${VER}_fonte.zip out/manifest.txt out/manifest_dev.txt"
-          ARQS="$ARQS out/BTC_Clock_${VER}_P.bin out/manifest_p.txt"   # transição (0.7.9 de produção)
           # com o botão, a tag vX.Y.Z é criada aqui, no commit compilado
           gh release create "v$VER" $ARQS --prerelease --target "$GITHUB_SHA" \
             --title "BTC Clock $VER" --notes "$NOTAS"
