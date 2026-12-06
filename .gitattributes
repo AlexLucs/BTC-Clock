@@ -1,0 +1,2 @@
+# Scripts do Linux (WSL e Actions) sempre com LF, mesmo com o Git do Windows
+*.sh text eol=lf
