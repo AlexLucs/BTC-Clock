@@ -57,6 +57,11 @@ struct ConfigDados {
   uint8_t  princ[3];
   uint8_t  grafPer[3];
   uint8_t  grafPar[3];
+  // 0.8.3: última verificação de atualização que respondeu (s desde 1970; 0 = nenhuma) e a versão publicada
+  // que ela encontrou (x, y, z; 0.0.0 = nenhuma). Guardadas para sobreviver à falta de energia (a RTC se
+  // perde). Ocupam bytes que eram reserva, zerados: configurações antigas leem "nunca verificou".
+  uint32_t atuVerifT;
+  uint8_t  atuVer[3];
 };                                  // (os campos novos ocupam bytes que eram reserva, zerados: configs antigas valem)
 
 #define CFG_OP_VAR_DIA     1      // 0.6.5: Principal com a variação no dia (desde 00:00 local)
@@ -74,6 +79,7 @@ struct Config {
   uint32_t crc;                     // CRC-32 de tudo antes dele
 };
 static_assert(sizeof(Config) == CFG_TAM_SLOT, "Config deve ter 256 B");
+static_assert(sizeof(ConfigDados) <= CFG_TAM_SLOT - 16, "ConfigDados não cabe na posição");
 
 struct FlashOps {
   bool (*ler)(uint32_t endereco, uint32_t* buf, size_t n);         // n múltiplo de 4

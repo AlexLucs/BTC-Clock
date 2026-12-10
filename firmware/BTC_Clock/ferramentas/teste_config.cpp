@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stddef.h>
 static int mallocs = 0, falharMalloc = -1;  // falharMalloc = n: o n-ésimo malloc (a partir de 0) devolve nullptr
 static void* testeMalloc(size_t n) { return mallocs++ == falharMalloc ? nullptr : malloc(n); }
 #define malloc testeMalloc
@@ -161,6 +162,21 @@ int main() {
     CONFERE(cfgPartidaLer(F, livre, ant) && livre == 1 && ant == PART_INICIO, "marca cortada: conta como curta");
     // posição fora da faixa
     CONFERE(!cfgPartidaMarcar(F, -1, PART_INICIO) && !cfgPartidaMarcar(F, CFG_PARTIDAS_N, PART_INICIO), "fora da faixa"); }
+
+  // 0.8.3: última verificação e versão encontrada na antiga reserva: registro antigo (reserva zerada) lê
+  // "nunca"; regravar o último registro trocando só esses campos mantém o resto e a CRC confere
+  { memset(setor, 0xFF, sizeof setor); Config c; int8_t slot; bool apagou;
+    CONFERE(offsetof(ConfigDados, atuVerifT) >= 228, "campos novos depois dos da 0.7.7 (na antiga reserva)");
+    memset(&c, 0, sizeof c); strcpy(c.d.senha, "abcd-efgh-jkmn"); strcpy(c.d.ssid, "TITAN N"); c.d.brilho = 37;
+    CONFERE(cfgSalvar(F, c, 0, slot, apagou) == CFG_OK, "salvar registro sem os campos");
+    Config l; CONFERE(cfgCarregar(F, l, slot) && l.d.atuVerifT == 0 && !(l.d.atuVer[0] | l.d.atuVer[1] | l.d.atuVer[2]), "antigo: nunca verificou");
+    uint32_t seq = l.seq;
+    l.d.atuVerifT = 1765400000UL; l.d.atuVer[0] = 0; l.d.atuVer[1] = 8; l.d.atuVer[2] = 4;
+    CONFERE(cfgSalvar(F, l, seq, slot, apagou) == CFG_OK && l.seq == seq + 1, "regravar com a verificação");
+    Config k; CONFERE(cfgCarregar(F, k, slot) && k.d.atuVerifT == 1765400000UL && k.d.atuVer[1] == 8 && k.d.atuVer[2] == 4, "verificação lida de volta");
+    CONFERE(!strcmp(k.d.senha, "abcd-efgh-jkmn") && !strcmp(k.d.ssid, "TITAN N") && k.d.brilho == 37, "resto do registro mantido");
+    for (int i = 0; i < 30; i++) { k.d.atuVerifT += 604800; uint32_t s0 = k.seq; CONFERE(cfgSalvar(F, k, s0, slot, apagou) == CFG_OK, "30 semanas"); }
+    Config u; CONFERE(cfgCarregar(F, u, slot) && u.d.atuVerifT == 1765400000UL + 30UL * 604800 && !strcmp(u.d.senha, "abcd-efgh-jkmn"), "depois de apagar o setor"); }
 
   printf(falhas ? "%d falha(s)\n" : "todos os testes passaram\n", falhas);
   printf("sizeof(ConfigDados) = %zu, apagamentos = %d, gravações = %d\n", sizeof(ConfigDados), apagamentos, gravacoes);

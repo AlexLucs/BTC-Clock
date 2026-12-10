@@ -101,7 +101,7 @@ Normalmente não é preciso mexer. Dá para escolher o servidor preferido da cot
 O relógio procura versões novas no GitHub sozinho. **Todo firmware baixado é conferido por assinatura digital**; um arquivo adulterado ou corrompido é recusado e o firmware atual continua.
 
 Na seção **Atualizações (GitHub)**:
-- **Verificar atualizações (uma vez por dia):** ligada por padrão. A verificação acontece durante a proteção de tela, com a faixa *Procurando atualizações* piscando. **Verificar agora** faz na hora.
+- **Verificar atualizações (uma vez por semana):** ligada por padrão. A verificação acontece durante a proteção de tela, com a faixa *Procurando atualizações* piscando. **Verificar agora** faz na hora. A data da última verificação e a versão encontrada ficam guardadas: depois de faltar energia, o relógio continua contando a semana e mantém o aviso de versão nova.
 - **Instalar agora** (no aviso do topo): o relógio reinicia, baixa e confere a versão nova mostrando o andamento na tela e reinicia nela em alguns minutos. A configuração e a senha são mantidas.
 - **Atualização automática:** desligada por padrão. Ligada, instala sozinho a versão nova entre **02:00 e 05:00**, com no máximo uma tentativa por dia.
 - **Variante:** mostra se o relógio está na **Estável** ou no **Desenvolvimento**. A variante decide de onde vêm as versões novas: a Estável recebe a versão *latest*; o Desenvolvimento, a mais nova publicada. Cada uma só instala a própria variante.
