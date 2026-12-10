@@ -25,6 +25,8 @@
 // 0.7.9: variante sem o Diagnóstico (estatísticas, medições, seções do status e da página), log só de eventos
 //  (anel de 384 B), heap com os padrões do core. Credenciais de reserva do Wi-Fi lidas na hora (−196 B de RAM).
 // 0.8.2: "Última instalação" também para o firmware gravado pela página (/update); só no Desenvolvimento.
+// 0.8.3: verificação de atualizações uma vez por semana; hora da última verificação e versão publicada
+//  encontrada guardadas na configuração salva (antiga reserva), para valerem depois de faltar energia.
 // 0.8.1: página: lista de pares do menu editável e recentes (localStorage do navegador), link para os pares da
 // Binance; a Estável não mostra a variante nem a última instalação.
 // 0.8.0: variantes e canais unificados: Estável (-DESTAVEL=1, release "latest", manifest.txt, BTC_Clock_x.bin) e
@@ -152,7 +154,7 @@ size_t umm_get_oom_count(void);            // pedidos de memória recusados
 // Configuração fixa (a página de configuração entra na fase 4)
 // ---------------------------------------------------------------------------
 #define FW_NOME   "BTC Clock"
-#define FW_VERSAO "0.8.2"
+#define FW_VERSAO "0.8.3"
 // Variantes (0.7.9; 0.8.0: nomes e canais unificados). Variante = canal de atualização:
 //  - Estável (-DESTAVEL=1, build/compilar.sh ... estavel): sem o Diagnóstico, log só de eventos, estatísticas vazias
 //    (estat.h), página sem as partes de diagnóstico (pagina.h). Atualiza pela release "latest" (manifest.txt).
@@ -405,7 +407,8 @@ static const char GH_TESTE[] PROGMEM = "/AlexLucs/BTC-Clock/releases/download/te
 static bool atuAlvoEst = ESTAVEL;          // variante a instalar (true = Estável)
 static bool atuTrocaVar = false;           // 0.7.9: este modo atualização troca de variante (aceita a mesma versão)
 static char     ghHostB[64] = "";          // servidor de arquivos (host do Location); um ponteiro fixo
-#define ATU_INTERVALO_S  86400UL           // uma verificação a cada 24 h (Leon)
+#define ATU_INTERVALO_S  (7UL * 86400UL)   // 0.8.3: uma verificação por semana (Leon; era a cada 24 h)
+#define ATU_GRAVAR_S     86400UL           // 0.8.3: hora da verificação regravada na flash no máximo 1 vez por dia
 #define ATU_PRIMEIRA_MS  (10UL * 60000UL)  // sem a hora da anterior (ficou sem energia): 10 min depois de ligar
 #define ATU_REPETIR_MS   (60UL * 60000UL)  // verificação que falhou: de novo depois de 1 h
 #define ATU_SORTEIO_MS   (60UL * 60000UL)  // proteção desligada: momento sorteado em até 1 h depois de vencer
@@ -422,6 +425,10 @@ static uint32_t atuFalhaMs = 0, atuFeitaMs = 0, atuSorteioMs = 0, atuDurMs = 0, 
 static Manifesto atuM;                     // versão encontrada (válida quando atuEstado == AT_NOVA)
 static char     atuErro[80] = "";
 static bool     atuCabe = true;
+// 0.8.3: o que está gravado na configuração salva sobre a última verificação (juntarConfig repete estes
+// valores, para a página não acusar mudança sem salvar); atualizados só por gravarVerificacao()
+static uint32_t atuSalvoT = 0;
+static uint8_t  atuSalvoVer[3] = {0, 0, 0};
 static bool     modoSeguro = false;        // 0.7.2: 3 travamentos seguidos antes de 60 s
 static uint32_t atuInstalarEm = 0;         // 0.7.4: pedido de instalação (reinicia em modo atualização)
 static uint32_t travasSeguidas = 0;
@@ -942,8 +949,9 @@ static uint16_t corArcoIris(uint32_t i, uint32_t n) {
 
 static void agendarProtecao() { protProximaMs = millis() + protMin * 60000UL; }
 
-// 0.7.2: a verificação de atualização venceu? (24 h desde a última que respondeu; sem a hora dela, porque
-// o relógio ficou sem energia, 10 min depois de ligar; uma que falhou espera 1 h)
+// 0.7.2: a verificação de atualização venceu? (0.8.3: 7 dias desde a última que respondeu, com a hora vinda
+// da RTC ou, depois de faltar energia, da configuração salva; sem nenhuma, 10 min depois de ligar; uma que
+// falhou espera 1 h)
 static uint32_t agoraParede();
 static bool atuDevida() {
   if (!atuLiga || WiFi.status() != WL_CONNECTED || modoAP || wifiTestando) return false;
@@ -959,7 +967,7 @@ static void iniciarProtecao() {
   protPassoMs = protInicioMs = millis();
   protVezes++;
   protPiscaVisivel = -1;
-  protVerif = atuDevida();                 // 0.7.2: esta passada faz a verificação (no máximo 1 a cada 24 h)
+  protVerif = atuDevida();                 // 0.7.2: esta passada faz a verificação (0.8.3: no máximo 1 por semana)
   if (protVerif) atuPendente = true;
 }
 
@@ -2378,6 +2386,7 @@ static bool atuObterManifesto(char* buf, Manifesto& out) {
   return true;
 }
 
+static void gravarVerificacao(const char* publicada);
 static void verificarAtualizacao() {
   bool manual = atuManual;
   atuPendente = atuManual = false;
@@ -2411,6 +2420,7 @@ static void verificarAtualizacao() {
         atuEstado = AT_EM_DIA;
         registrarD("atualização: em dia (publicada: %s, em %lu ms)", m.versao, (unsigned long)(millis() - t0));
       }
+      gravarVerificacao(m.versao);         // 0.8.3: antes do free (m está no buffer do Location)
     }
   }
   tls.stop();
@@ -2656,6 +2666,8 @@ static void juntarConfig(ConfigDados& d) {
   strlcpy(d.wifiSenha, passCfg, sizeof d.wifiSenha);
   d.salvaT = cfgSalvaT;
   d.wifiTrocaT = wifiTrocaT;
+  d.atuVerifT = atuSalvoT;                 // 0.8.3: o que já está na flash (não é mudança do usuário)
+  memcpy(d.atuVer, atuSalvoVer, 3);
 }
 
 static bool senhaValida(const char* s) {
@@ -2853,6 +2865,79 @@ static void textoHora(uint32_t t, char* out, size_t n) {   // "23/11 18:30"
 
 static uint32_t crcAtual() { ConfigDados d; juntarConfig(d); return cfgCrc(&d, sizeof d); }
 
+static void partidaAposApagar();
+// 0.8.3: versão "x.y.z" <-> 3 bytes (cada casa vai até 9; 0.0.0 = nenhuma)
+static bool versaoEmBytes(const char* v, uint8_t* b) {
+  if (!v) return false;
+  unsigned n[3] = {0, 0, 0};
+  for (uint8_t i = 0; i < 3; i++) {        // sem sscanf (0.7.8): só dígitos e pontos, exatamente 3 casas
+    if (*v < '0' || *v > '9') return false;
+    while (*v >= '0' && *v <= '9') { n[i] = n[i] * 10 + (unsigned)(*v++ - '0'); if (n[i] > 255) return false; }
+    if (i < 2 && *v++ != '.') return false;
+  }
+  if (*v || !(n[0] | n[1] | n[2])) return false;
+  b[0] = (uint8_t)n[0]; b[1] = (uint8_t)n[1]; b[2] = (uint8_t)n[2];
+  return true;
+}
+
+// 0.8.3: partida: a hora da última verificação e a versão encontrada vêm da configuração salva quando a RTC
+// não as tem (ficou sem energia). Versão encontrada mais nova que esta: aviso "Instalar agora" (e a
+// automática) já na partida; a instalação baixa e confere o manifesto assinado de novo.
+static void lerVerificacaoSalva(const ConfigDados& d) {
+  atuSalvoT = d.atuVerifT;
+  memcpy(atuSalvoVer, d.atuVer, 3);
+  if (!atuUltimaT && atuSalvoT) {
+    atuUltimaT = atuSalvoT;
+    rtcGravar(5, atuUltimaT);
+    char h[20]; textoHora(atuUltimaT, h, sizeof h);
+    registrar("atualização: última verificação lida da configuração (%s)", h);
+  }
+  if (atuEstado == AT_NUNCA && (atuSalvoVer[0] | atuSalvoVer[1] | atuSalvoVer[2])) {
+    char v[12];
+    snprintf_P(v, sizeof v, PSTR("%u.%u.%u"), atuSalvoVer[0], atuSalvoVer[1], atuSalvoVer[2]);
+    if (versaoComparar(v, FW_VERSAO) > 0) {
+      memset(&atuM, 0, sizeof atuM);
+      strlcpy(atuM.versao, v, sizeof atuM.versao);
+      atuCabe = true;                      // o tamanho só vem do manifesto: a instalação confere
+      atuEstado = AT_NOVA;
+      registrar("atualização: versão %s encontrada antes (lida da configuração)", v);
+    } else atuEstado = AT_EM_DIA;
+  }
+}
+
+// 0.8.3: depois de uma verificação que respondeu, grava a hora e a versão publicada na configuração salva,
+// regravando o ÚLTIMO REGISTRO SALVO com só esses campos trocados (mudanças da página ainda não salvas não
+// entram). Só com configuração salva; só se a versão mudou ou a hora gravada tem 1 dia ou mais.
+static void gravarVerificacao(const char* publicada) {
+  uint8_t vb[3];
+  if (!cfgExiste || !atuUltimaT || !versaoEmBytes(publicada, vb)) return;
+  bool mudouVer = memcmp(vb, atuSalvoVer, 3) != 0;
+  if (!mudouVer && atuSalvoT && atuUltimaT >= atuSalvoT && atuUltimaT - atuSalvoT < ATU_GRAVAR_S) return;
+  if (!setorConfere()) return;
+  Config* c = (Config*)calloc(1, sizeof(Config));
+  if (!c) { registrar("atualização: verificação não gravada na configuração (sem memória)"); return; }
+  int8_t slot;
+  if (!cfgCarregar(FLASH_CFG, *c, slot) || c->seq != cfgSeq) {
+    registrar("atualização: verificação não gravada (configuração salva não confere)");
+  } else {
+    bool igualAntes = crcAtual() == cfgCrcSalvo;
+    c->d.atuVerifT = atuUltimaT;
+    memcpy(c->d.atuVer, vb, 3);
+    bool apagou;
+    CfgResultado r = cfgSalvar(FLASH_CFG, *c, cfgSeq, slot, apagou);
+    if (apagou) partidaAposApagar();
+    if (r == CFG_OK) {
+      cfgSeq = c->seq; cfgSlot = slot;
+      atuSalvoT = atuUltimaT; memcpy(atuSalvoVer, vb, 3);
+      cfgCrcSalvo = igualAntes ? crcAtual() : cfgCrc(&c->d, sizeof c->d);
+      registrarD("atualização: verificação gravada na configuração (gravação %lu, posição %d)%s", (unsigned long)cfgSeq, slot,
+                 apagou ? "; setor apagado" : "");
+    } else registrar("atualização: verificação não gravada: %s", cfgTexto(r));
+  }
+  memset(c, 0, sizeof(Config));            // não deixa senhas no heap
+  free(c);
+}
+
 static void carregarConfig() {
   ConfigDados p; padraoConfig(p);
   cfgCrcPadrao = cfgCrc(&p, sizeof p);
@@ -2867,6 +2952,7 @@ static void carregarConfig() {
   if (cfgExiste) {
     cfgSeq = cfgBuf->seq;
     aplicarConfig(cfgBuf->d, true);
+    lerVerificacaoSalva(cfgBuf->d);        // 0.8.3: antes do crcAtual (juntarConfig repete estes campos)
     cfgCrcSalvo = crcAtual();
     registrarD("configuração carregada (gravação %lu, posição %d)", (unsigned long)cfgSeq, cfgSlot);
   } else {
@@ -3476,9 +3562,12 @@ static void apiStatus() {
     else if (atuFalhaMs && desde(atuFalhaMs) < ATU_REPETIR_MS)
       j.fmt(PSTR("atu_proxima"), PSTR("nova tentativa em %lu min"), (unsigned long)((ATU_REPETIR_MS - desde(atuFalhaMs)) / 60000 + 1));
     else if (atuUltimaT && t >= atuUltimaT) {
-      unsigned long h = (unsigned long)((ATU_INTERVALO_S - (t - atuUltimaT)) / 3600 + 1);
-      if (protLiga) j.fmt(PSTR("atu_proxima"), PSTR("em ~%lu h (na passada da proteção de tela)"), h);
-      else j.fmt(PSTR("atu_proxima"), PSTR("em ~%lu h"), h);
+      // 0.8.3: com a verificação semanal, acima de 48 h o prazo vai em dias
+      uint32_t falta = ATU_INTERVALO_S - (t - atuUltimaT);
+      unsigned long n = falta > 48UL * 3600 ? (unsigned long)((falta + 43200) / 86400) : (unsigned long)(falta / 3600 + 1);
+      const char* u = falta > 48UL * 3600 ? "dias" : "h";
+      if (protLiga) j.fmt(PSTR("atu_proxima"), PSTR("em ~%lu %s (na passada da proteção de tela)"), n, u);
+      else j.fmt(PSTR("atu_proxima"), PSTR("em ~%lu %s"), n, u);
     }
     else j.textoP(PSTR("atu_proxima"), PSTR("10 min depois de ligar"));
   if (DIAG) {                             // 0.7.9: Diagnóstico: verificações e travamentos
@@ -3606,6 +3695,7 @@ static void apiPadrao() {
   ConfigDados p; padraoConfig(p);
   aplicarConfig(p, false);                 // gera a senha aleatória nova (senhaNaoVista: também na tela)
   cfgExiste = false; cfgSeq = 0; cfgSlot = -1; cfgCrcSalvo = 0; wifiTesteResultado[0] = 0;
+  atuSalvoT = 0; memset(atuSalvoVer, 0, 3);   // 0.8.3: apagados junto (a RTC continua valendo até faltar energia)
   registrar("configuração de fábrica restaurada (senha nova aleatória; Wi-Fi do SDK/original)");
   r = salvarConfig();                      // a senha nova precisa sobreviver ao reinício
   if (modoAP) apReconfigurarEm = millis() + 1500;

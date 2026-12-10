@@ -95,7 +95,7 @@ a.lnk{color:#f7931a;font-size:13px;text-decoration:none}a.lnk:hover{text-decorat
 <section><h2>Proteção de tela</h2>
 <div class="linha"><label><input type="checkbox" id="pl" onchange="protecao()"> Ligada</label> a cada <input type="number" min="1" max="1440" id="pm" oninput="adiar(protecao)"> min
 <button onclick="cmd('/api/protecao?testar=1')">Testar agora</button></div>
-<div class="dica">Passada de 10 s pelas cores; uma vez por dia ela também procura atualizações.</div>
+<div class="dica">Passada de 10 s pelas cores; uma vez por semana ela também procura atualizações.</div>
 <div class="dica" id="pi"></div></section>
 
 <section><h2>Log</h2><button onclick="log()">Atualizar</button><pre id="log"></pre></section>
@@ -112,7 +112,7 @@ a.lnk{color:#f7931a;font-size:13px;text-decoration:none}a.lnk:hover{text-decorat
 </div>
 <!--diag--><div class="linha"><span class="rot">Variante</span><span id="atvn"></span><button id="atvb" onclick="trocarVariante()">Passar à Estável</button></div>
 <div class="dica" title="Estável: sem o Diagnóstico, log só de eventos; recebe a versão marcada como latest no GitHub. Desenvolvimento: tudo; recebe a release teste. A configuração salva vale nas duas.">Estável: sem o Diagnóstico; recebe a versão latest. Voltar ao Desenvolvimento: Atualizar firmware com o arquivo _dev.bin.</div><!--/diag-->
-<div class="linha"><label><input type="checkbox" id="atl" onchange="verifLiga(this)"> Verificar atualizações (uma vez por dia)</label></div>
+<div class="linha"><label><input type="checkbox" id="atl" onchange="verifLiga(this)"> Verificar atualizações (uma vez por semana)</label></div>
 <div class="linha"><label><input type="checkbox" id="ata" onchange="cmd('/api/atualizacao?auto='+(this.checked?1:0))"> Atualização automática</label><span class="dica">versão nova instalada sozinha entre 02:00 e 05:00</span></div>
 <div class="dica">Conferida pela assinatura (chave <span id="atk"></span>); salve para manter as opções.</div></section>
 
