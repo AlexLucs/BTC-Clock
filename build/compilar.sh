@@ -20,6 +20,7 @@ SSL="${4:-all}"
 VARIANTE="${5:-dev}"
 
 CLI_VER=1.1.1
+CLI_SHA256=2b807add5c3a518861bfd4d3e78de9e02b0a2723df3d90386df2200a767349c4   # do 1.1.1-checksums.txt oficial
 CORE_TAG=3.1.2
 
 HW="$AMB/user/hardware/esp8266com/esp8266"
@@ -28,7 +29,10 @@ CLI="$AMB/arduino-cli"
 if [ ! -x "$CLI" ]; then
   echo "== arduino-cli $CLI_VER"
   curl -fsSL "https://github.com/arduino/arduino-cli/releases/download/v${CLI_VER}/arduino-cli_${CLI_VER}_Linux_64bit.tar.gz" \
-    | tar -xz -C "$AMB" arduino-cli
+    -o "$AMB/cli.tar.gz"
+  echo "$CLI_SHA256  $AMB/cli.tar.gz" | sha256sum -c --quiet - || { rm -f "$AMB/cli.tar.gz"; echo "arduino-cli baixado não confere"; exit 1; }
+  tar -xz -C "$AMB" -f "$AMB/cli.tar.gz" arduino-cli
+  rm -f "$AMB/cli.tar.gz"
 fi
 
 if [ ! -f "$HW/platform.txt" ]; then

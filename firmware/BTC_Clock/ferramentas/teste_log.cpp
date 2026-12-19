@@ -31,7 +31,7 @@ int main() {
   duracao(4901, b, sizeof b); OK(!strcmp(b, "1 h 21 min"), b);
   duracao(45, b, sizeof b); OK(!strcmp(b, "45 s"), b);
   // log: partida às 27/11 10:04:13 local (13:04:13 UTC); linhas aos 5 s e 9 s, NTP aos 9 s
-  const char* L[] = {"[+5s] BTC Clock 0.6.4, partida 3", "[+9s] IP 192.168.0.21", "[27/11 10:04:18] NTP sincronizado", "[+12x] estranho", "[+99999s] futuro"};
+  const char* L[] = {"[+5s] BTC Clock 0.6.4, partida 3", "[+9s] IP 192.168.0.50", "[27/11 10:04:18] NTP sincronizado", "[+12x] estranho", "[+99999s] futuro"};
   for (auto l : L) logAnel.acrescentar(l, strlen(l));
   uint32_t boot = 1795784653;  // 27/11/2026 13:04:13 UTC
   ms_ = 100000; parede = 0; saida.clear(); apiLogCorpo();

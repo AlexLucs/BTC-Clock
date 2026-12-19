@@ -45,7 +45,7 @@ static void passo() {                         // uma volta do vigiarWs (só a pa
     registrar("WS: não conectou a %s", nomeWs(servidorWs));
     agendarReconexao(); falhaServidorWs(); return;
   }
-  if (!up[servidorWs]) { snprintf(wsMotivoQueda, sizeof wsMotivoQueda, "sem resposta"); quedaWs(wsMotivoQueda); return; }
+  if (!up[servidorWs]) { snprintf(wsMotivoQueda, sizeof wsMotivoQueda, "sem resposta"); quedaWs(wsMotivoQueda, QuedaWs::FALHA); return; }
 #include "_aguentou.h"
 }
 static void rodar(uint32_t ms) { for (uint32_t f = agoraMs + ms; (int32_t)(agoraMs - f) < 0; agoraMs += 250) passo(); }

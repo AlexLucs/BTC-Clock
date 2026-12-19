@@ -32,14 +32,6 @@ struct AnelTexto {
     if (k) f(buf, k);
   }
 
-  // Entrega o conteúdo em até 2 pedaços contíguos (da linha mais antiga à mais nova)
-  template <typename F> void percorrer(F f) const {
-    if (!n) return;
-    size_t a = CAP - ini < n ? CAP - ini : n;
-    f(b + ini, a);
-    if (a < n) f(b, n - a);
-  }
-
  private:
   void descartarMaisAntiga() {
     while (n) {

@@ -23,3 +23,7 @@ firmware/BTC_Clock/ferramentas/_*.h
 # Simulador da página (0.7.9: eram versionados por engano)
 firmware/BTC_Clock/ferramentas/met*.json
 firmware/BTC_Clock/ferramentas/ctl*.json
+
+# Documentos do projeto (rede e aparelho do autor): ficam só no projeto do Claude
+/context.md
+/producao.md

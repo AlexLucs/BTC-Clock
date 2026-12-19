@@ -3,11 +3,12 @@
 # confere versão e MD5 e deixa tudo pronto para o Run workflow.
 #
 # Uso (no Ubuntu do WSL):
-#   bash /mnt/c/.../BTC-Clock/build/local.sh [opções]
+#   bash build/local.sh [opções]      (na pasta do repositório, em /mnt/c/...)
 #
 # Opções:
-#   --instalar     instala o que falta (apt: git curl python3 python3-pip nodejs npm; pip: zopfli). Pede sudo.
+#   --instalar     instala o que falta (apt: git curl python3 python3-pip nodejs npm build-essential openssl; pip: zopfli). Pede sudo.
 #   --pagina       regenera o pagina.h (html-minifier-terser + zopfli) e o copia de volta ao repositório
+#   --testes       roda antes todos os testes automáticos (build/testes.sh; os mesmos do workflow)
 #   --gravar-md5   acrescenta ao firmware/md5_esperado.txt as linhas "X <md5>" e "Xdev <md5>" (se ainda não houver)
 #   --publicar     depois de tudo conferido, dispara o workflow no GitHub (precisa do gh: sudo apt install gh;
 #                  gh auth login). Só use depois do commit e push pelo GitHub Desktop.
@@ -24,11 +25,12 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-INSTALAR=0; PAGINA=0; GRAVAR=0; PUBLICAR=0; NOTAS=""
+INSTALAR=0; PAGINA=0; GRAVAR=0; PUBLICAR=0; TESTES=0; NOTAS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --instalar) INSTALAR=1 ;;
     --pagina) PAGINA=1 ;;
+    --testes) TESTES=1 ;;
     --gravar-md5) GRAVAR=1 ;;
     --publicar) PUBLICAR=1 ;;
     --notas) NOTAS="$2"; shift ;;
@@ -47,7 +49,7 @@ erro() { printf '\033[31m%s\033[0m\n' "$*"; exit 1; }
 # --- dependências ---------------------------------------------------------------------------------------------
 if [ $INSTALAR = 1 ]; then
   sudo apt-get update -q
-  sudo apt-get install -y -q git curl python3 python3-pip nodejs npm
+  sudo apt-get install -y -q git curl python3 python3-pip nodejs npm build-essential openssl
   python3 -c "import zopfli" 2>/dev/null || pip3 install --user --break-system-packages zopfli \
     || pip3 install --user zopfli
 fi
@@ -88,6 +90,9 @@ if [ $PAGINA = 1 ]; then
     aviso "   pagina.h mudou: copiado para o repositório (aparece no GitHub Desktop)"
   fi
 fi
+
+# --- testes (--testes) ----------------------------------------------------------------------------------------
+if [ $TESTES = 1 ]; then bash "$FONTE/build/testes.sh" "$BASE/testes" || erro "testes com falha: nada compilado"; fi
 
 # --- 3. compilação --------------------------------------------------------------------------------------------
 rm -f "$SAI"/*.bin

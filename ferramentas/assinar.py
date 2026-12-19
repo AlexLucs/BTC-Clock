@@ -114,6 +114,8 @@ def montar(args, ch):
     for campo in (args.notas, args.arquivo or ""):
         if "\n" in campo or "\r" in campo:
             raise SystemExit("Notas e nome do arquivo não podem ter quebra de linha.")
+    if len(args.notas.encode("utf-8")) > 200:
+        raise SystemExit("Notas com mais de 200 bytes: o relógio recusaria o manifesto.")
     valores = {
         "produto": "BTC Clock",
         "versao": args.versao,

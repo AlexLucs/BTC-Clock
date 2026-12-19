@@ -103,8 +103,11 @@ static const std::string ASSET = "https://release-assets.githubusercontent.com/g
 static std::string cab302(const std::string& loc) {
   return "HTTP/1.1 302 Found\r\nContent-Security-Policy: " + std::string(3500, 'c') + "\r\nLocation: " + loc +
          "\r\nX-Request-Id: " + std::string(900, 'z') + "\r\nContent-Length: 0\r\n\r\n"; }
+static bool saltoInterno = false;             // 0.8.6: 302 com corpo para outro caminho do mesmo servidor
 static int pedidosAsset = 0, vencerApos = -1, ignorarRange = 0, rangeErrado = 0, corromperDado = -1;
 static std::string servidorPadrao(const std::string& h, const std::string& cam, const std::string& req) {
+  if (h == "github.com" && saltoInterno && cam != "/outro")
+    return "HTTP/1.1 302 Found\r\nLocation: /outro\r\nContent-Length: 1500\r\n\r\n" + std::string(1500, 'x');
   if (h == "github.com") return cab302(ASSET);
   if (cam != ASSET.substr(ASSET.find("/github-production"))) return "HTTP/1.1 404 X\r\nContent-Length: 0\r\n\r\n";
   pedidosAsset++;
@@ -136,6 +139,8 @@ int main() {
   rodar("502.960 B em pedaços de 2 KB", true);
   ok(pedidosAsset == 246 && conexoes == 2, "246 pedidos ao servidor de arquivos, 2 conexões (github.com + arquivos)");
   printf("    (%d pedidos, %d conexões)\n", pedidosAsset, conexoes);
+  saltoInterno = true; rodar("302 com corpo de 1.500 B no mesmo servidor", true);
+  ok(conexoes == 2, "o corpo foi lido inteiro: a conexão serviu ao pedido seguinte"); saltoInterno = false;
   trocarModo = true; rodar("Updater troca o byte do modo da flash", true); trocarModo = false;
   printf("Retomada\n");
   vencerApos = 100; rodar("link vence no pedaço 101 (403): pede de novo ao github.com", true);

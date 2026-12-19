@@ -32,7 +32,7 @@ select.mais{border-style:dashed;border-radius:16px;color:#aaa}
 button.lnk{color:#f7931a;font-size:13px;border:0;background:none;padding:6px 4px}button.lnk:hover{text-decoration:underline}
 #lj,#bl{display:none;position:fixed;inset:0;background:#000c;z-index:9;align-items:center;justify-content:center}
 #lj>div,#bl>div{background:#181818;border:1px solid #f7931a;border-radius:8px;padding:16px;max-width:440px;margin:12px}
-#bl>div{width:100%;box-sizing:border-box}html{scrollbar-gutter:stable}html.jn{overflow:hidden}#bll{height:50vh;overflow-y:auto;overscroll-behavior:contain;border-top:1px solid #2a2a2a}
+#bl>div{width:100%;box-sizing:border-box}.sc #st,.sc #dg2{opacity:.4}#jan>div,#lj>div,#bl>div{outline:0}html{scrollbar-gutter:stable}html.jn{overflow:hidden}#bll{height:50vh;overflow-y:auto;overscroll-behavior:contain;border-top:1px solid #2a2a2a}
 .bp{display:grid;grid-template-columns:104px minmax(0,1fr) 74px;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid #2a2a2a;font-size:14px}
 .bp b{overflow-wrap:anywhere}.bp span{color:#aaa}.bp button{padding:5px 0;font-size:13px}.bp .on{color:#5c5;border-color:#363}
 /* 0.8.4: toque (clareia na hora), botão à espera do relógio (bloqueado, girando) e controle à espera (pulsa) */
@@ -52,6 +52,7 @@ button.ocup::after{content:"";position:absolute;left:50%;top:50%;width:10px;heig
 <section id="barra"><div class="linha">Configuração: <b id="cfg">…</b></div>
 <div class="linha"><button id="bs" onclick="salvar()">Salvar configuração</button><button onclick="padrao()">Restaurar padrão</button>
 <span id="msg"></span></div>
+<div class="linha ruim" id="scm" role="alert"></div>
 <div class="dica">Vale na hora; salve para manter depois de reiniciar (senha e Wi-Fi já são salvos).</div>
 <div class="linha" id="atb" style="display:none"></div></section>
 
@@ -131,18 +132,18 @@ button.ocup::after{content:"";position:absolute;left:50%;top:50%;width:10px;heig
 <section><h2>Sistema</h2>
 <div class="linha"><a class="botao" href="/update">Atualizar firmware</a><button onclick="reiniciar()">Reiniciar</button></div></section>
 
-<div id="jan"><div><b id="jt"></b><input id="jsv" readonly onclick="this.select()">
+<div id="jan"><div role="dialog" aria-modal="true" aria-labelledby="jt" tabindex="-1"><b id="jt"></b><input id="jsv" readonly onclick="this.select()">
 <div class="dica">Usuário <b>admin</b>. Também aparece na tela do relógio sem Wi-Fi.</div>
 <div class="linha"><button onclick="copiar()">Copiar</button><button class="destaque" onclick="entrar()">Continuar com a senha nova</button></div>
 <div class="dica" id="jm"></div></div></div>
-<div id="lj"><div><b style="color:#f7931a">Pares do menu</b>
+<div id="lj"><div role="dialog" aria-modal="true" aria-label="Pares do menu" tabindex="-1"><b style="color:#f7931a">Pares do menu</b>
 <div class="dica">Guardados neste navegador; um par em uso fica no menu.</div>
 <div class="linha chips" id="ljl"></div>
 <div class="linha"><input id="ljn" placeholder="SOLBRL" maxlength="15" onkeydown="if(event.key==='Enter')listaAdd()"><button id="lja" onclick="listaAdd()">Adicionar</button><button class="lnk" onclick="binAbrir()">Pares da Binance</button></div>
 <div class="dica">Recentes (digitados em “Outro…”, até 5)</div>
 <div class="linha chips" id="ljr"></div>
 <div class="linha"><button onclick="listaPadrao()">Restaurar padrão</button><button class="destaque" onclick="listaFechar()">Fechar</button><span id="ljm" class="dica"></span></div></div></div>
-<div id="bl"><div><b style="color:#f7931a">Pares da Binance</b>
+<div id="bl"><div role="dialog" aria-modal="true" aria-label="Pares da Binance" tabindex="-1"><b style="color:#f7931a">Pares da Binance</b>
 <div class="linha"><input id="blq" placeholder="buscar: btc ou bitcoin" style="flex:1;min-width:0" oninput="binPintar()"><button onclick="binFechar()">Fechar</button></div>
 <div class="linha"><span class="seg" id="blf"></span></div>
 <div id="bll"></div><div class="dica" id="blm"></div></div></div>
@@ -167,7 +168,17 @@ const SW=['data-stream.binance.vision (padrão)','stream.binance.com:9443','stre
 SH=['api.binance.com (padrão)','api-gcp.binance.com','data-api.binance.vision','api1.binance.com','api2.binance.com','api3.binance.com','api4.binance.com'];
 function $(i){return document.getElementById(i)}
 // 0.8.5: abre ou fecha uma janela; com alguma aberta, a página de baixo não rola
-function janela(i,v){$(i).style.display=v?'flex':'none';document.documentElement.classList.toggle('jn',['jan','lj','bl'].some(x=>$(x).style.display==='flex'))}
+function janela(i,v){$(i).style.display=v?'flex':'none';document.documentElement.classList.toggle('jn',!!aberta())
+if(v){janela.t=Date.now();janela.de=document.activeElement;$(i).firstElementChild.focus({preventScroll:true})}else if(janela.de)janela.de.focus({preventScroll:true})}
+// 0.8.6: Esc ou clique fora fecha a janela de cima. Só vale o clique que começou e terminou fora (selecionar texto
+// e soltar fora não fecha) e não o 2º toque de quem acabou de abrir. A da senha nova pergunta antes: ela não
+// aparece de novo na página.
+function aberta(){return['bl','lj','jan'].find(x=>$(x).style.display==='flex')}
+function fecharJanela(){const j=aberta();if(j==='bl')binFechar();else if(j==='lj')listaFechar();else if(j&&confirm('Já guardou a senha nova? Ela não aparece de novo na página.'))entrar()}
+let fora=null;
+document.addEventListener('pointerdown',ev=>fora=ev.target);
+document.addEventListener('click',ev=>{const j=aberta();if(j&&ev.target===$(j)&&fora===ev.target&&Date.now()-janela.t>400)fecharJanela()});
+document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&aberta()){ev.preventDefault();fecharJanela()}});
 // 0.6.3: o menu mostra o escolhido (valor) e, nos textos, o que está em uso quando ele falhou
 function marcar(id,l,pref,uso,volta){const s=$(id);if(!s.options.length)return;
 for(let i=0;i<s.options.length;i++){let t=l[i];if(uso!==pref){if(i===pref)t+=' — falhou'+(volta?'; nova tentativa em '+volta+' min':'');if(i===uso)t+=' — em uso'}
@@ -223,12 +234,18 @@ const i=chave?fila.findIndex(x=>x.chave===chave):-1;
 if(cmd)pendCmd++;
 if(i>=0){if(fila[i].cmd)pendCmd--;fila[i].ok(null);fila[i]=it}else if(cmd){const k=fila.findIndex(x=>!x.cmd);if(k<0)fila.push(it);else fila.splice(k,0,it)}else fila.push(it);
 rodar()})}
+// 0.8.6: duas consultas seguidas sem resposta: avisa e esmaece o status, que fica parado no último valor
+let visto=Date.now(),mudo=0;
+function contato(r){if(r){visto=Date.now();mudo=0}else mudo++;semContato()}
+function semContato(){const s=mudo>1&&!instalando;document.body.classList.toggle('sc',s);const t=s?'Sem contato com o relógio há '+Math.round((Date.now()-visto)/1000)+' s; o status abaixo é o último recebido.':'';if($('scm').textContent!==t)$('scm').textContent=t}
+setInterval(semContato,1000);
 async function rodar(){if(rodando)return;rodando=true;
 while(fila.length){const it=fila.shift();let r=null;const m0=mud,q0=quieta();
 for(let n=0;n<2;n++){const c=new AbortController();const t=setTimeout(()=>c.abort(),10000);
 try{r=await fetch(it.u,Object.assign({signal:c.signal},it.op))}catch(e){r=null}finally{clearTimeout(t)}
 if(!r||r.status!==503||n)break;await new Promise(f=>setTimeout(f,1000))}
 if(it.cmd)pendCmd--;
+contato(r);
 if(r&&it.chave==='st')r.limpo=q0&&quieta()&&m0===mud;   // o status reflete tudo o que a página mudou
 it.ok(r)}rodando=false}
 function rota(u){return u.split('?')[0]}
@@ -253,7 +270,8 @@ if(p.join()!==princ.join()||chG(g)!==chG(graf)){princ=p;graf=g;pintar()}}
 atualizacao(j);
 if(j.ws_uso!==undefined){marcar('sw',SW,j.ws_pref,j.ws_uso,j.ws_volta_min);marcar('sh',SH,j.hist_pref,j.hist_uso,j.hist_volta_min)}}catch(e){}}
 function aviso(t,ok){$('msg').textContent=t?' '+t:'';$('msg').className=ok?'ok':'ruim';clearTimeout(aviso.t);if(ok&&t)aviso.t=setTimeout(()=>$('msg').textContent='',4000)}
-async function cmd(u){const r=await buscar(u,null,rota(u),1);if(r===null&&fila.some(x=>x.chave===rota(u)))return;
+// 0.8.6: comandos por POST (o relógio recusa os de outros sites pelo Origin), com os parâmetros no corpo
+async function cmd(u){const r=await buscar(rota(u),{method:'POST',body:new URLSearchParams(u.split('?')[1])},rota(u),1);if(r===null&&fila.some(x=>x.chave===rota(u)))return;
 if(!r)return aviso('sem resposta do relógio',false);aviso(r.ok?'':await r.text(),r.ok);preencher=true;st()}
 async function post(u,d){const r=await buscar(u,{method:'POST',body:new URLSearchParams(d||{})},null,1);if(!r){aviso('sem resposta do relógio',false);return false}
 const t=await r.text();aviso(t,r.ok);preencher=true;st();return r.ok}
@@ -333,8 +351,8 @@ const NOMES=Object.fromEntries(('BTC:Bitcoin,ETH:Ethereum,USDT:Tether,BNB:BNB,SO
 const ORDEM=Object.keys(NOMES),FILTROS=['BRL','USDT','USDC','EUR','BTC','Todos'],UM_DIA=864e5;
 let BIN=null,binF='BRL',binNota='';
 function semAcento(t){return t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase()}
-function binMontar(l){BIN=l.map(x=>{const[a,c]=x.split('/'),d=(NOMES[a]||a)+' / '+(NOMES[c]||c),o=ORDEM.indexOf(a);return{s:a+c,a,c,d,k:semAcento(d),o:o<0?999:o}})
-.sort((x,y)=>x.o-y.o||(x.a<y.a?-1:x.a>y.a?1:0)||FILTROS.indexOf(y.c)-FILTROS.indexOf(x.c))}
+function binMontar(l){BIN=l.map(x=>{const[a,c]=x.split('/'),d=(NOMES[a]||a)+' / '+(NOMES[c]||c),o=ORDEM.indexOf(a),q=FILTROS.indexOf(c);return{s:a+c,a,c,d,k:semAcento(d),o:o<0?999:o,q:q<0?99:q}})
+.sort((x,y)=>x.o-y.o||(x.a<y.a?-1:x.a>y.a?1:0)||x.q-y.q)}
 async function binCarregar(){let g=null;try{g=JSON.parse(localStorage.getItem('btc_binance'))}catch(e){}
 if(!g||!(g.t>0)||typeof g.l!=='string'||!g.l)g=null;
 binNota='';if(g&&Date.now()-g.t<UM_DIA){binMontar(g.l.split(' '));return binPintar()}
@@ -413,16 +431,16 @@ mostra('Salvando…');aviso('',true);
 // campo de número recém-mudado ainda não enviado (espera de 1 s): sai antes, para entrar na gravação
 const r=await espera(b,(async()=>{while(esperando.size)await new Promise(f=>setTimeout(f,50));
 return buscar('/api/salvar',{method:'POST',body:new URLSearchParams()},null,1)})());
-const ok=!!r&&r.ok,t=ok?'':r?await r.text():'sem resposta do relógio';
+const ok=!!r&&r.ok,x=r?await r.text():'sem resposta do relógio',t=ok?'':x;
 while(b.nEsp)await new Promise(f=>setTimeout(f,50));
-mostra(ok?'Salvo ✓':r?'Não salvou':'Sem resposta',ok?'salvo':'falhou');aviso(t,ok);preencher=true;st();
+mostra(ok?(x==='salva'?'Salvo ✓':'Já estava salvo ✓'):r?'Não salvou':'Sem resposta',ok?'salvo':'falhou');aviso(t,ok);preencher=true;st();
 if(ok)salvar.n=nCmd;else salvar.n=-1;
 salvar.t=setTimeout(()=>{salvar.t=0;mostra(salvar.r)},ok?2000:4000)}
 // 0.7.6: lista de DNS; "Outro…" abre o campo de IP (um IP salvo fora da lista aparece nele)
 function dnsMostrar(ip){const v=ip==='9.9.9.9'?'':ip;const na=[...$('dnss').options].some(o=>o.value===v&&v!=='outro');
 $('dnss').value=na?v:'outro';$('dnso').style.display=na?'none':'';if(!na)$('dns').value=ip||''}
 function dnsSel(){const v=$('dnss').value;$('dnso').style.display=v==='outro'?'':'none';if(v!=='outro')dns(v)}
-async function dns(ip){aviso('testando o DNS…',true);const r=await buscar('/api/dns?ip='+encodeURIComponent(ip),null,null,1);if(!r)return aviso('sem resposta do relógio',false);aviso(await r.text(),r.ok);preencher=true;st()}
+async function dns(ip){aviso('testando o DNS…',true);const r=await buscar('/api/dns',{method:'POST',body:new URLSearchParams({ip})},null,1);if(!r)return aviso('sem resposta do relógio',false);aviso(await r.text(),r.ok);preencher=true;st()}
 // Senha nova: a atualização automática para ANTES do pedido (com a senha trocada, a próxima consulta
 // receberia 401 e o navegador abriria o pedido de login por cima da janela). A senha fica numa janela
 // da página até o "Continuar", que entra com ela (o navegador costuma guardar a senha usada assim;
@@ -436,7 +454,7 @@ async function padrao(){if(!confirm('Voltar tudo ao padrão, como um aparelho no
 parar();const r=await buscar('/api/padrao',{method:'POST'},null,1);if(!r){iniciar();return aviso('sem resposta do relógio',false)}const t=await r.text();if(!r.ok){iniciar();return aviso(t,false)}mostrarSenha(t,'Padrão restaurado. Senha nova:')}
 async function gerarSenha(){if(!confirm('Trocar a senha por uma aleatória nova? Ela vale também para a OTA e a rede BTC-Clock.'))return;
 parar();const r=await buscar('/api/senha',{method:'POST',body:new URLSearchParams({gerar:1})},null,1);if(!r){iniciar();return aviso('sem resposta do relógio',false)}const t=await r.text();if(!r.ok){iniciar();return aviso(t,false)}mostrarSenha(t,'Senha nova:')}
-async function redes(){aviso('procurando redes…',true);const r=await buscar('/api/redes',null,'redes',1);if(!r||!r.ok)return aviso(r?await r.text():'sem resposta do relógio',false);const l=await r.json();const s=$('rl');s.innerHTML='<option value="">—</option>';
+async function redes(){aviso('procurando redes…',true);const r=await buscar('/api/redes',{method:'POST',body:new URLSearchParams()},'redes',1);if(!r||!r.ok)return aviso(r?await r.text():'sem resposta do relógio',false);const l=await r.json();const s=$('rl');s.innerHTML='<option value="">—</option>';
 l.sort((a,b)=>b.rssi-a.rssi).forEach(n=>{const o=document.createElement('option');o.value=n.ssid;o.textContent=n.ssid+' ('+sinal(n.rssi)+(n.aberta?', aberta':'')+')';s.appendChild(o)});aviso(l.length+' rede(s) encontrada(s)',true)}
 function wifi(){if(!$('ws').value)return aviso('informe o SSID',false);post('/api/wifi',{ssid:$('ws').value,senha:$('wp').value});$('wp').value=''}
 function esquecer(){if(confirm('Esquecer a rede configurada? Vale a do SDK/original na próxima conexão.'))post('/api/wifi',{ssid:''})}

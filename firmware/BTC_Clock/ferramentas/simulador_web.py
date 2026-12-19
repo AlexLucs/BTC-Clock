@@ -23,7 +23,9 @@ def ler(c,prazo):
     h={k.lower():v.strip() for k,_,v in (x.partition(':') for x in l[1:])}
     n=int(h.get('content-length',0))
     while len(corpo)<n: corpo+=c.recv(4096)
-    return l[0].split(' ')[0], l[0].split(' ')[1], h
+    m,cam=l[0].split(' ')[0], l[0].split(' ')[1]
+    if corpo and 'urlencoded' in h.get('content-type',''): cam+=('&' if '?' in cam else '?')+corpo.decode()   # 0.8.6: parâmetros no corpo
+    return m, cam, h
 def resp(c,cod,tipo,corpo,ka):
     if isinstance(corpo,str): corpo=corpo.encode()
     txt={200:'OK',503:'Service Unavailable',404:'Not Found',400:'Bad Request',409:'Conflict',502:'Bad Gateway'}[cod]
@@ -68,6 +70,8 @@ def atender(c):
         if cfg['n503']>0 and rota!='/':
             cfg['n503']-=1; resp(c,503,'text/plain; charset=utf-8','relógio com pouca memória; tente de novo',ka)
         elif rota=='/': resp(c,200,'text/html; charset=utf-8',open(PAG,'rb').read(),ka)
+        elif met_=='GET' and rota.startswith('/api/') and rota not in ('/api/status','/api/log'):   # 0.8.6: GET só lê
+            resp(c,404,'text/plain','não encontrado',ka)
         elif rota=='/api/status':                    # 0.8.0: variante pelo ctl (estavel=1)
             st=dict(STATUS); st['estavel']=cfg['estavel']
             if not cfg['estavel']: st['versao']+=' dev'
@@ -84,6 +88,8 @@ def atender(c):
             for arg,(chave,conv) in AJUSTES[rota].items():
                 if arg in q: STATUS[chave]=conv(q[arg][0])
             resp(c,200,'text/plain; charset=utf-8','ok',ka)
+        elif rota=='/api/redes': resp(c,200,'application/json','[{"ssid":"MinhaRede","rssi":-40,"canal":6,"aberta":false}]',ka)
+        elif rota=='/api/salvar': resp(c,200,'text/plain; charset=utf-8','salva',ka)
         elif rota.startswith('/api/'): resp(c,200,'text/plain; charset=utf-8','',ka)
         else: resp(c,404,'text/plain','não encontrado',ka)
         simult[0]-=1

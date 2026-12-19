@@ -28,6 +28,11 @@ int main(int argc, char** argv) {
   { std::string s = bom; size_t p = s.find("\n"); s.replace(0, p, "produto=Outro"); ok(manifestoLer(s.data(), s.size(), pk, m) == ATU_PRODUTO, "outro produto: recusado"); }
   { std::string s = bom; size_t p = s.find("\n"); s.insert(p, "\r"); ok(manifestoLer(s.data(), s.size(), pk, m) != ATU_OK, "CRLF: recusado"); }
   { std::string s(2000, 'a'); s += "\n"; ok(manifestoLer(s.data(), s.size(), pk, m) == ATU_FORMATO, "maior que 1 KB: recusado"); }
+  // 0.8.6: base64 com sobras de bits no último caractere (mesmos bytes, texto diferente): recusado
+  { std::string s = bom; size_t p = s.find_last_not_of("=\n"); bool algum = false;
+    for (char c : std::string("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")) {
+      if (c == bom[p]) continue; s[p] = c; if (manifestoLer(s.data(), s.size(), pk, m) == ATU_OK) algum = true; }
+    ok(!algum, "assinatura com o último caractere trocado: sempre recusada"); }
   // mutações aleatórias: nunca aceitar, nunca estourar (rodar também com ASan/UBSan)
   srand(7); int aceitos = 0;
   for (int i = 0; i < 20000; i++) {

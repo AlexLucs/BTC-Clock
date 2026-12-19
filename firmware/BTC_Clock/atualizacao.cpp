@@ -53,6 +53,8 @@ static int b64Decodificar(const char* s, size_t n, uint8_t* out, size_t max) {
     }
     uint32_t x = (uint32_t)v[0] << 18 | (uint32_t)v[1] << 12 | (uint32_t)v[2] << 6 | (uint32_t)v[3];
     uint8_t b[3] = {(uint8_t)(x >> 16), (uint8_t)(x >> 8), (uint8_t)x};
+    // 0.8.6: sobras de bits antes do "=" têm de ser zero (senão dois textos dariam a mesma assinatura)
+    for (int j = 3 - pad; j < 3; j++) if (b[j]) return -1;
     for (int j = 0; j < 3 - pad; j++) { if (k >= max) return -1; out[k++] = b[j]; }
   }
   return (int)k;

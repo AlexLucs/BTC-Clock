@@ -1,11 +1,11 @@
 // BTC Clock — firmware próprio do Smart Weather Clock (SD / SD Pro)
 // Fase 4: configuração salva (telas, período, brilho, modo, senha, Wi-Fi, proteção de tela).
 // Fase 3: telas Principal (igual ao btc_tela.py) e Gráfico (velas), em rodízio.
-// Cotação só por conexão contínua (WebSocket combinado da Binance: miniTicker + velas), como no
-// BTC Status; histórico das velas por HTTP (/api/v3/klines), o único uso de REST.
+// Cotação só por conexão contínua (WebSocket combinado da Binance: um miniTicker por par), como no
+// BTC Status; por REST, só o histórico das velas, a abertura do dia e a cotação inicial.
 // Tabela de inicialização da tela do firmware original.
 // 0.7.2: verificação de versão nova pelo GitHub (manifesto assinado, RSA-2048; ver atualizacao.h), uma vez
-// a cada 24 h na passada da proteção de tela ("Procurando atualizações" piscando) ou num momento sorteado
+// por semana (0.8.3; antes a cada 24 h) na passada da proteção de tela ("Procurando atualizações" piscando) ou num momento sorteado
 // com a proteção desligada, e pelo botão "Verificar agora"; aviso no topo da página; canal estável ou de
 // teste. Passada da proteção com 10 s fixos. Modo seguro: 3 travamentos seguidos antes de 60 s → a próxima
 // partida sobe só com Wi-Fi, a página mínima e a /update. A instalação pelo GitHub entra na 0.7.4.
@@ -29,6 +29,10 @@
 //  encontrada guardadas na configuração salva (antiga reserva), para valerem depois de faltar energia.
 // 0.8.4: só a página: lista dos pares da Binance numa janela (buscada pelo navegador) no lugar do link; resposta
 //  visual ao toque, botões bloqueados até o relógio responder e comando repetido ignorado.
+// 0.8.6: revisão geral. Rotas que mudam algo só por POST (o navegador não manda Sec-Fetch-Site em http://: os GET
+//  aceitavam pedidos de outros sites); página não abre dentro de outra. Vigia e histórico sem o estouro de
+//  24,8 dias. OTA que falha na escrita não trava a seguinte. Salvar sem mudança não grava a flash. Página: aviso
+//  de relógio sem contato, janelas fecham com Esc ou clique fora.
 // 0.8.5: só as páginas: com uma janela aberta a página de baixo não rola; borda inteira na opção marcada;
 //  "Update" da /update bloqueado durante a conferência e o envio.
 // 0.8.1: página: lista de pares do menu editável e recentes (localStorage do navegador), link para os pares da
@@ -158,7 +162,7 @@ size_t umm_get_oom_count(void);            // pedidos de memória recusados
 // Configuração fixa (a página de configuração entra na fase 4)
 // ---------------------------------------------------------------------------
 #define FW_NOME   "BTC Clock"
-#define FW_VERSAO "0.8.5"
+#define FW_VERSAO "0.8.6"
 // Variantes (0.7.9; 0.8.0: nomes e canais unificados). Variante = canal de atualização:
 //  - Estável (-DESTAVEL=1, build/compilar.sh ... estavel): sem o Diagnóstico, log só de eventos, estatísticas vazias
 //    (estat.h), página sem as partes de diagnóstico (pagina.h). Atualiza pela release "latest" (manifest.txt).
@@ -747,7 +751,9 @@ static void vigia() {
   uint32_t agora = millis();
   if (WiFi.status() != WL_CONNECTED || modoAP || wifiTestando) { vigiaRefMs = agora; return; }
   uint32_t ref = vigiaRefMs;
-  if (temDado && (int32_t)(ultimoOkMs - ref) > 0) ref = ultimoOkMs;
+  // 0.8.6: compara idades, não instantes: com a referência parada (Wi-Fi sem cair), a diferença com sinal
+  // estourava aos 24,8 dias e a vigia reiniciava o relógio com as cotações chegando
+  if (temDado && agora - ultimoOkMs < agora - ref) ref = ultimoOkMs;
   if (agora - ref > VIGIA_MS) {
     registrar("vigia: 30 min sem dados da Binance com Wi-Fi; reiniciando");
     reiniciarPor(MR_VIGIA);
@@ -1256,6 +1262,7 @@ static void vigiarTesteWifi() {
     wifiTestando = false;
     strlcpy(ssidCfg, testeSsid, sizeof ssidCfg);
     strlcpy(passCfg, testePass, sizeof passCfg);
+    memset(testePass, 0, sizeof testePass);   // 0.8.6: a cópia não fica na RAM
     origemWifi = W_CFG;
     snprintf_P(wifiTesteResultado, sizeof wifiTesteResultado, PSTR("%s conectou e foi salva"), testeSsid);
     wifiTrocaT = agoraParede();
@@ -1266,10 +1273,10 @@ static void vigiarTesteWifi() {
   }
   if (millis() - wifiTesteDesdeMs < 25000) return;
   wifiTestando = false;
+  memset(testePass, 0, sizeof testePass);
   snprintf_P(wifiTesteResultado, sizeof wifiTesteResultado, PSTR("%s não conectou; mantida a anterior"), testeSsid);
   wifiTesteFalhaT = agoraParede();
   registrar("Wi-Fi: %s não conectou em 25 s; voltando à rede anterior", testeSsid);
-  memset(testePass, 0, sizeof testePass);
   if (origemWifi == W_CFG && ssidCfg[0]) iniciarEstacao(ssidCfg, passCfg);
   else {
     char ss[33], ps[65];
@@ -1674,7 +1681,7 @@ static bool lerBytes(char* dst, size_t n, uint32_t prazo) {
 }
 
 // ---------------------------------------------------------------------------
-// HTTP: só o histórico das velas
+// HTTP: histórico das velas, abertura do dia e cotação inicial
 // ---------------------------------------------------------------------------
 typedef bool (*AoCorpo)(const char* p, size_t n, void* ctx);   // false = parar (erro)
 
@@ -2076,7 +2083,7 @@ static void buscarHistorico() {
 }
 
 // ---------------------------------------------------------------------------
-// WebSocket combinado (btcbrl@miniTicker + btcbrl@kline_<intervalo>)
+// WebSocket combinado (um <par>@miniTicker por par em uso)
 // ---------------------------------------------------------------------------
 static void enviarWs(uint8_t opcode, const char* dados, size_t n) {
   static uint8_t q[160];
@@ -2168,17 +2175,15 @@ static bool abrirWs() {
 
 static void falhaServidorWs();
 
+// PEDIDA = fechada por nós (busca, troca de par, de servidor ou da CPU, verificação): não conta como falha do
+// servidor nem no maior silêncio. 0.8.6: antes isso era deduzido do texto do motivo.
+enum class QuedaWs : uint8_t { FALHA, PEDIDA };
 // 0.7.7: motivo na flash (PSTR) ou o próprio wsMotivoQueda (a leitura de flash também lê a RAM)
-static void quedaWs(PGM_P motivoP) {
+static void quedaWs(PGM_P motivoP, QuedaWs tipo) {
   uint32_t durS = (millis() - wsDesdeMs) / 1000;
   if (durS > wsMaiorConexaoS) wsMaiorConexaoS = durS;
   if (motivoP != wsMotivoQueda) { strncpy_P(wsMotivoQueda, motivoP, sizeof wsMotivoQueda - 1); wsMotivoQueda[sizeof wsMotivoQueda - 1] = 0; }
-  const char* motivo = wsMotivoQueda;
-  bool pedida = !strcmp_P(motivo, PSTR("buscar o histórico")) || !strcmp_P(motivo, PSTR("buscar a abertura do dia")) || !strcmp_P(motivo, PSTR("buscar a cotação inicial")) ||
-                !strcmp_P(motivo, PSTR("troca de período")) || !strcmp_P(motivo, PSTR("troca da CPU")) ||
-                !strcmp_P(motivo, PSTR("telas mudaram")) || !strcmp_P(motivo, PSTR("servidor escolhido")) ||
-                !strcmp_P(motivo, PSTR("voltar ao preferido")) || !strcmp_P(motivo, PSTR("verificar atualizações")) ||
-                !strcmp_P(motivo, PSTR("troca de par"));   // 0.7.6
+  bool pedida = tipo == QuedaWs::PEDIDA;
   if (pedida) silencioPausado = true;
   // caiu antes de 60 s (sem ser pedido nosso): conta como falha deste servidor
   if (durS < 60 && !pedida) falhaServidorWs();
@@ -2188,6 +2193,8 @@ static void quedaWs(PGM_P motivoP) {
   wsAberto = false;
   wsQuedas++;
   marcarHistorico();                      // preenche as velas perdidas antes de reconectar
+  // 0.8.6: sem falha em espera, busca já; um prazo de mais de 24,8 dias atrás parecia estar no futuro
+  if (!histFalhasSeguidas) proximoHistMs = millis();
   static char dq[24];                     // 0.6.4: "15 h 48 min" em vez de "56910 s" (estático: caminho fundo)
   duracao(durS, dq, sizeof dq);
   registrarD("WS: queda após %s (%s)", dq, wsMotivoQueda);
@@ -2229,7 +2236,7 @@ static void falhaServidorWs() {
 static void voltarAoPreferidoWs(bool pedido) {
   if (servidorWs == wsPref) return;
   uint8_t reserva = servidorWs;
-  if (wsAberto) { snprintf_P(wsMotivoQueda, sizeof wsMotivoQueda, PSTR("voltar ao preferido")); quedaWs(wsMotivoQueda); }
+  if (wsAberto) quedaWs(PSTR("voltar ao preferido"), QuedaWs::PEDIDA);
   servidorWs = wsPref; wsSaiuPrefMs = 0; wsFalhasServidor = 0; wsTentativas = 0;
   wsTesteVolta = (int8_t)reserva;
   wsProximaMs = millis();
@@ -2300,6 +2307,19 @@ static bool atuErroP(PGM_P fmt, ...) {
   return false;
 }
 
+// Corpo de um redirecionamento (normalmente vazio): lido inteiro, para a conexão servir ao próximo pedido; sem
+// tamanho conhecido ou grande demais, a conexão é fechada. 0.8.6: um só para o manifesto e para o .bin (o do
+// .bin lia só o começo do corpo).
+static void atuDescartarCorpo(long tam, bool fechar, bool chunked, const char*& aberto, uint32_t prazo) {
+  bool ok = !chunked && !fechar && tam >= 0 && tam <= 2048;
+  while (ok && tam > 0) {
+    size_t k = tam > (long)sizeof trabalho ? sizeof trabalho : (size_t)tam;
+    ok = lerBytes(trabalho, k, prazo);
+    tam -= (long)k;
+  }
+  if (!ok) { tls.stop(); aberto = nullptr; }
+}
+
 // Location (em loc) → servidor (host) e caminho (copiado para dest, que pode ser o próprio loc)
 static bool atuRedirecionar(char* loc, const char*& host, const char*& aberto, char* dest) {
   if (loc[0] == '/') { if (dest != loc) strlcpy(dest, loc, ATU_LOC_MAX); return true; }   // mesmo servidor
@@ -2348,15 +2368,7 @@ static bool atuBuscar(char* loc, char* corpo, size_t& nCorpo) {
     }
     if (st == 301 || st == 302 || st == 303 || st == 307 || st == 308) {
       if (!loc[0]) return atuErroP(PSTR("redirecionamento sem Location"));
-      if (chunked || tam < 0 || tam > 2048 || fechar) { tls.stop(); aberto = nullptr; }
-      else {                               // corpo do 302 (normalmente vazio): lido, a conexão continua
-        long resta = tam;
-        while (resta > 0) {
-          size_t k = resta > (long)sizeof trabalho ? sizeof trabalho : (size_t)resta;
-          if (!lerBytes(trabalho, k, prazo)) { tls.stop(); aberto = nullptr; break; }
-          resta -= (long)k;
-        }
-      }
+      atuDescartarCorpo(tam, fechar, chunked, aberto, prazo);
       if (!atuRedirecionar(loc, host, aberto, loc)) return false;
       cam = loc;
       continue;
@@ -2507,24 +2519,25 @@ __attribute__((noinline)) static void vigiarWs() {   // 0.5.9: fora do loop(), p
     if (k <= 0) break;
     leitorWs.alimentar(tmp, (size_t)k);
   }
-  if (wsFechar) { quedaWs(wsMotivoQueda); return; }
+  if (wsFechar) { quedaWs(wsMotivoQueda, QuedaWs::FALHA); return; }
   if (wsTesteVolta >= 0 && millis() - wsDesdeMs >= 60000) {   // 0.6.3: o preferido aguentou 60 s
     wsTesteVolta = -1;
     registrarD("WS: de volta a %s", nomeWs(servidorWs));
   }
-  if (atuPendente) { quedaWs(PSTR("verificar atualizações")); return; }   // 0.7.2: uma TLS por vez
+  if (atuPendente) { quedaWs(PSTR("verificar atualizações"), QuedaWs::PEDIDA); return; }   // 0.7.2: uma TLS por vez
   if (precisaBusca() && (ntpOk || time(nullptr) > 1700000000) && (int32_t)(millis() - proximoHistMs) >= 0) {   // histórico pendente: buscar
     // (uma TLS por vez; a reconexão busca antes de abrir)
-    quedaWs(ligaGrafico && precisaHistorico ? PSTR("buscar o histórico") : aberturaPendente() >= 0 ? PSTR("buscar a abertura do dia") : PSTR("buscar a cotação inicial"));
+    quedaWs(ligaGrafico && precisaHistorico ? PSTR("buscar o histórico") : aberturaPendente() >= 0 ? PSTR("buscar a abertura do dia") : PSTR("buscar a cotação inicial"),
+            QuedaWs::PEDIDA);
     return;
   }
-  if (!tls.connected()) { quedaWs(PSTR("conexão fechada")); return; }
+  if (!tls.connected()) { quedaWs(PSTR("conexão fechada"), QuedaWs::FALHA); return; }
   uint32_t agoraMs = millis();
   uint32_t silencio = agoraMs - wsUltimaMsgMs;   // nenhum quadro, nem ping
   uint32_t base = (int32_t)(ultimoOkMs - wsDesdeMs) > 0 ? ultimoOkMs : wsDesdeMs;
   uint32_t semConfirmar = agoraMs - base;        // 0.7.3: sem cotação nem resposta à sonda
-  if (silencio > WS_SILENCIO_MS) { quedaWs(PSTR("silêncio")); return; }
-  if (wsSondaMs && agoraMs - wsSondaMs > WS_SONDA_PRAZO_MS) { quedaWs(PSTR("sonda sem resposta")); return; }
+  if (silencio > WS_SILENCIO_MS) { quedaWs(PSTR("silêncio"), QuedaWs::FALHA); return; }
+  if (wsSondaMs && agoraMs - wsSondaMs > WS_SONDA_PRAZO_MS) { quedaWs(PSTR("sonda sem resposta"), QuedaWs::FALHA); return; }
   if (semConfirmar > wsSondaIntMs && !wsSondaMs) {   // par calado sem negociação: sonda (0.7.7: intervalo ajustável)
     static char m[48];
     int n = snprintf_P(m, sizeof m, PSTR("{\"method\":\"LIST_SUBSCRIPTIONS\",\"id\":%lu}"), (unsigned long)++wsIdSonda);
@@ -2599,7 +2612,7 @@ static void montarGraficos(const uint8_t* lPer, const uint8_t* lPar, uint8_t k, 
   histFalhasSeguidas = 0;
   proximoHistMs = millis();
   if (!ligaGrafico) return;                // com o Gráfico desligado, o histórico vem ao religar
-  if (wsAberto) { snprintf_P(wsMotivoQueda, sizeof wsMotivoQueda, PSTR("troca de período")); quedaWs(wsMotivoQueda); }
+  if (wsAberto) quedaWs(PSTR("troca de período"), QuedaWs::PEDIDA);
   wsTentativas = 0;
   wsProximaMs = millis();
 }
@@ -2729,7 +2742,7 @@ static void aplicarTelas(const char (*sims)[TAM_SIMBOLO], uint8_t nP, const uint
   }
   bool buscar = precisaBusca();
   if (buscar) { histFalhasSeguidas = 0; proximoHistMs = millis(); }
-  if ((streamMudou || buscar) && wsAberto) { snprintf_P(wsMotivoQueda, sizeof wsMotivoQueda, PSTR("troca de par")); quedaWs(wsMotivoQueda); }
+  if ((streamMudou || buscar) && wsAberto) quedaWs(PSTR("troca de par"), QuedaWs::PEDIDA);
   if (streamMudou || buscar) { wsTentativas = 0; wsProximaMs = millis(); }
   passoRodizio = 0xFF; chaveGrafico[0] = 0; redesenhar = true;
 }
@@ -2788,7 +2801,7 @@ static void escolherServidores(uint8_t ws, uint8_t hist, bool partida) {
     wsPref = servidorWs = ws; wsSaiuPrefMs = 0; wsFalhasServidor = 0; wsTesteVolta = -1;
     if (!partida) {
       registrarD("WS: servidor preferido %s", nomeWs(ws));
-      if (wsAberto && mudou) { snprintf_P(wsMotivoQueda, sizeof wsMotivoQueda, PSTR("servidor escolhido")); quedaWs(wsMotivoQueda); }
+      if (wsAberto && mudou) quedaWs(PSTR("servidor escolhido"), QuedaWs::PEDIDA);
       wsTentativas = 0;
       wsProximaMs = millis();
     }
@@ -3042,8 +3055,10 @@ static void salvarConfigP(bool) {
 
 // 0.6.9: pedidos feitos por páginas de outros sites (CSRF). Um site aberto no navegador que já tem a
 // senha guardada poderia mandar pedidos ao relógio (até gravar firmware pela /update). O navegador
-// informa a origem: Sec-Fetch-Site "cross-site" em qualquer pedido, e Origin nos que não são GET.
-// A página do relógio manda "same-origin" e Origin = o próprio endereço; curl não manda nenhum dos dois.
+// informa a origem (Origin) em todo POST: a do relógio é o próprio endereço; o curl não manda nenhuma.
+// 0.8.6: por isso TODA rota que muda algo é POST. O Sec-Fetch-Site também viria nos GET, mas os navegadores
+// só o mandam para https:// ou localhost, nunca para http://<IP do relógio> (conferido no Chromium): fica
+// como reforço, não como proteção. GET só lê.
 static bool origemOk() {
   const String& sf = server.header(F("Sec-Fetch-Site"));
   if (sf.length() && sf.equalsIgnoreCase(F("cross-site"))) return false;
@@ -3186,8 +3201,6 @@ static void tempo(uint32_t us, char* out, size_t n) {
   else if (us < 1000000) snprintf_P(out, n, PSTR("%lu ms"), (unsigned long)((us + 500) / 1000));
   else { uint32_t cs = (us + 5000) / 10000; snprintf_P(out, n, PSTR("%lu,%02lu s"), (unsigned long)(cs / 100), (unsigned long)(cs % 100)); }
 }
-// "P50 x · P95 y · máx z" para tempos (escala: 1 = µs, 1000 = ms)
-// "P50 x · Pq y · máx z" para tempos (escala: 1 = µs, 1000 = ms)
 // "P50 x · P99 y · P99,9 z · máx w" para tempos (escala: 1 = µs, 1000 = ms); percentis em milésimos
 template <uint8_t NB> static void jsonTempos(EnvioJson& j, PGM_P k, const Estat<NB>& e, uint32_t escala) {
   if (e.vazio()) { j.textoP(k, PSTR("-")); return; }
@@ -3212,6 +3225,12 @@ static void volts(int32_t mv, char* out, size_t n) {   // "3,31"
   snprintf_P(out, n, PSTR("%ld,%02ld"), (long)(cv / 100), (long)(cv % 100));
 }
 
+// Centésimos de % com sinal: -87 → "-0,87%". 0.8.6: era repetido em cada linha do status
+static void pctTexto(double pct, char* out, size_t n) {
+  long long v = llround(pct * 100), va = v < 0 ? -v : v;
+  snprintf_P(out, n, PSTR("%c%lld,%02lld%%"), v < 0 ? '-' : '+', va / 100, va % 100);
+}
+
 static void apiStatus() {
   if (!autorizado()) return;
   server.sendHeader(F("Cache-Control"), F("no-store"));
@@ -3226,9 +3245,8 @@ static void apiStatus() {
   { char l[64]; textoPrincipal(l, sizeof l); j.texto(PSTR("par"), l); }
   if (p0.temDado) {                        // sem printf de ponto flutuante (flash e pilha)
     char p[24]; precoBR(p0.preco, casasPreco(p0.preco), p, sizeof p);
-    long long v = llround(p0.var24 * 100), va = v < 0 ? -v : v;
-    j.fmt(PSTR("cotacao"), PSTR("%s · %s%s%s · %c%lld,%02lld%%"), ipr.rotulo, ipr.prefixo, ipr.prefixo[0] ? " " : "", p,
-          v < 0 ? '-' : '+', va / 100, va % 100);
+    char v[24]; pctTexto(p0.var24, v, sizeof v);
+    j.fmt(PSTR("cotacao"), PSTR("%s · %s%s%s · %s"), ipr.rotulo, ipr.prefixo, ipr.prefixo[0] ? " " : "", p, v);
   } else {
     j.textoP(PSTR("cotacao"), PSTR("aguardando"));
   }
@@ -3256,23 +3274,22 @@ static void apiStatus() {
       milhar(pc.cotacoes, c, sizeof c);
       dd[0] = 0;
       if (pc.temDado && varDia && hoje(pc)) {
-        long long v = llround((pc.preco / pc.ab.v - 1.0) * 10000), va = v < 0 ? -v : v;
-        snprintf_P(dd, sizeof dd, PSTR(" · dia %c%lld,%02lld%%"), v < 0 ? '-' : '+', va / 100, va % 100);
+        strcpy_P(dd, PSTR(" · dia "));
+        size_t k = strlen(dd); pctTexto((pc.preco / pc.ab.v - 1.0) * 100, dd + k, sizeof dd - k);
       }
       if (pc.temDado) {
         precoBR(pc.preco, casasPreco(pc.preco), p, sizeof p);
-        long long v = llround(pc.var24 * 100), va = v < 0 ? -v : v;
-        j.fmt(CH[n++], PSTR("%s · %s%s%s · %c%lld,%02lld%%%s · %s cotações"), pc.info.rotulo, pc.info.prefixo,
-              pc.info.prefixo[0] ? " " : "", p, v < 0 ? '-' : '+', va / 100, va % 100, dd, c);
+        char v[24]; pctTexto(pc.var24, v, sizeof v);
+        j.fmt(CH[n++], PSTR("%s · %s%s%s · %s%s · %s cotações"), pc.info.rotulo, pc.info.prefixo,
+              pc.info.prefixo[0] ? " " : "", p, v, dd, c);
       } else j.fmt(CH[n++], PSTR("%s · aguardando"), pc.info.rotulo);
     }
   }
   {                                        // 0.6.5: variação no dia (1º par da Principal)
     if (hoje(p0) && p0.temDado) {
       char a[24]; precoBR(p0.ab.v, casasPreco(p0.ab.v), a, sizeof a);
-      long long v = llround((p0.preco / p0.ab.v - 1.0) * 10000), va = v < 0 ? -v : v;
-      j.fmt(PSTR("var_dia"), PSTR("%c%lld,%02lld%% (abertura %s%s%s às 00:00)"), v < 0 ? '-' : '+', va / 100, va % 100,
-            ipr.prefixo, ipr.prefixo[0] ? " " : "", a);
+      char v[24]; pctTexto((p0.preco / p0.ab.v - 1.0) * 100, v, sizeof v);
+      j.fmt(PSTR("var_dia"), PSTR("%s (abertura %s%s%s às 00:00)"), v, ipr.prefixo, ipr.prefixo[0] ? " " : "", a);
     } else if (p0.ab.espera) j.textoP(PSTR("var_dia"), PSTR("aguardando a 1ª cotação do dia"));
     else if (varDia && p0.ab.precisa) j.textoP(PSTR("var_dia"), PSTR("buscando a abertura do dia (a tela mostra a de 24 h)"));
     else if (!varDia) j.textoP(PSTR("var_dia"), PSTR("não buscada (Principal com a variação de 24 h)"));
@@ -3640,8 +3657,6 @@ static void apiBrilho() {
   responder(200, "ok");
 }
 
-// 0.6.5: p = lista de 1 a MAX_GRAF períodos separados por vírgula ("1h,6h,1d"), em qualquer ordem
-
 static uint32_t rodizioLogMs = 0;          // 0.6.0: duração mudada, ainda não registrada
 static void registrarRodizio() {
   rodizioLogMs = 0;
@@ -3684,6 +3699,8 @@ static void apiRodizio() {
 static void apiSalvar() {
   if (!autorizado()) return;
   registrar("Salvar pedido pela página (%s)", server.client().remoteIP().toString().c_str());   // 0.6.9
+  // 0.8.6: nada mudou desde a última gravação: não gasta uma posição da flash
+  if (cfgExiste && !cfgErro[0] && crcAtual() == cfgCrcSalvo) { responder(200, "já estava salva"); return; }
   CfgResultado r = salvarConfig();
   if (r == CFG_OK) responder(200, "salva");
   else server.send(500, F("text/plain; charset=utf-8"), cfgTexto(r));
@@ -3823,7 +3840,6 @@ static void apiProtecao() {
   responder(200, "ok");
 }
 
-// 0.7.2: atualização pelo GitHub. ?verificar=1 · ?liga=0|1 · ?auto=0|1 · ?canal=estavel|teste
 static void apiInstalar() {                // 0.7.4: POST; 0.7.9: variante=1 troca de variante (a mesma versão ou mais nova)
   if (!autorizado()) return;
   if (server.hasArg(F("variante"))) {       // 0.8.0: só Desenvolvimento → Estável; a volta é manual (/update)
@@ -3845,6 +3861,7 @@ static void apiInstalar() {                // 0.7.4: POST; 0.7.9: variante=1 tro
   atuInstalarEm = millis() | 1;            // depois de a resposta sair
 }
 
+// 0.7.2: atualização pelo GitHub: verificar=1, liga=0|1 ou auto=0|1 (0.8.0: sem canal, que é a variante)
 static void apiAtualizacao() {
   if (!autorizado()) return;
   if (server.hasArg(F("verificar"))) {
@@ -3857,7 +3874,7 @@ static void apiAtualizacao() {
   }
   if (server.hasArg(F("liga"))) {
     atuLiga = server.arg(F("liga")) != "0";
-    registrarD("atualização: verificação diária %s", atuLiga ? "ligada" : "DESLIGADA");
+    registrarD("atualização: verificação semanal %s", atuLiga ? "ligada" : "DESLIGADA");
   }
   if (server.hasArg(F("auto"))) {
     atuAuto = server.arg(F("auto")) != "0";
@@ -3865,10 +3882,6 @@ static void apiAtualizacao() {
   }
   responder(200, "ok");
 }
-
-// Página da OTA própria: substitui o formulário simples da ESP8266HTTPUpdateServer (o GET é
-// registrado antes dela, então vale este). Antes de enviar, confere o arquivo e pede confirmação.
-// PAGINA_OTA_GZ: em pagina.h (gerado de ferramentas/pagina_ota.html)
 
 // CPU 80/160 MHz (configuração): vale na hora; continua depois de reiniciar só se salvar.
 // Zera os máximos e reconecta o WebSocket para medir o handshake na frequência nova.
@@ -3881,7 +3894,7 @@ static void apiCpu() {
   aplicarBrilho(brilho);                   // limite de 50% a 160 MHz
   stLoop.zerar(); stDesenho.zerar(); stHandshake.zerar(); stHandshakeHist.zerar(); loopUltimo = 0;   // desempenho: medir na frequência nova
   registrarD("CPU: %u MHz (medida %u MHz)", cpuMhz, cpuMedidaMhz());
-  if (wsAberto) { snprintf_P(wsMotivoQueda, sizeof wsMotivoQueda, PSTR("troca da CPU")); quedaWs(wsMotivoQueda); }
+  if (wsAberto) quedaWs(PSTR("troca da CPU"), QuedaWs::PEDIDA);
   wsTentativas = 0;
   wsProximaMs = millis();
   redesenhar = true;
@@ -4056,7 +4069,9 @@ static void otaDados() {
     uint32_t max = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
     if (!Update.begin(max, U_FLASH)) strlcpy(otaErro, Update.getErrorString().c_str(), sizeof otaErro);
   } else if (!otaOk || otaErro[0]) {
-    if (u.status == UPLOAD_FILE_ABORTED && otaOk) Update.end();
+    // 0.8.6: também no fim normal do envio: sem o end(), o Updater seguia "em uso" e recusava a gravação
+    // seguinte até reiniciar
+    if (otaOk && (u.status == UPLOAD_FILE_ABORTED || u.status == UPLOAD_FILE_END)) Update.end();
   } else if (u.status == UPLOAD_FILE_WRITE) {
     for (size_t i = 0; otaIgual && i < u.currentSize; i += 64) {
       uint8_t f[64]; size_t m = u.currentSize - i < 64 ? u.currentSize - i : 64;
@@ -4107,41 +4122,54 @@ static void apiReiniciar() {
   reiniciarEm = millis() + 500;
 }
 
+// 0.8.6: X-Frame-Options: outro site não pode abrir a página dentro da dele (cliques enganados)
+static void cabecalhoPagina() {
+  server.sendHeader(F("Cache-Control"), F("no-store"));
+  server.sendHeader(F("X-Frame-Options"), F("DENY"));
+}
+static void enviarPaginaGz(const uint8_t* gz, size_t n) {
+  cabecalhoPagina();
+  server.sendHeader(F("Content-Encoding"), F("gzip"));
+  server.send_P(200, "text/html; charset=utf-8", (PGM_P)gz, n);
+}
+
+// Comum à partida normal e ao modo seguro: log, reinício, gravação de firmware e conferência da origem
+static void rotasComuns() {
+  server.on(F("/api/log"), HTTP_GET, apiLog);
+  server.on(F("/api/reiniciar"), HTTP_POST, apiReiniciar);
+  server.on(F("/update"), HTTP_GET, []() {
+    if (!autorizado(true)) return;
+    enviarPaginaGz(PAGINA_OTA_GZ, sizeof PAGINA_OTA_GZ);
+  });
+  server.on(F("/update"), HTTP_POST, otaFim, otaDados);   // 0.6.9: OTA própria (ver otaDados)
+  server.collectHeaders("Origin", "Sec-Fetch-Site");    // 0.6.9: origemOk()
+}
+
 static void apiZerar();
 static void iniciarWeb() {
   server.on(F("/"), HTTP_GET, []() {
     if (!autorizado()) return;
-    server.sendHeader(F("Cache-Control"), F("no-store"));
-    server.sendHeader(F("Content-Encoding"), F("gzip"));
-    server.send_P(200, "text/html; charset=utf-8", (PGM_P)PAGINA_GZ, sizeof PAGINA_GZ);
+    enviarPaginaGz(PAGINA_GZ, sizeof PAGINA_GZ);
   });
+  rotasComuns();
+  // 0.8.6: o que muda algo é POST (ver origemOk); GET só lê
   server.on(F("/api/status"), HTTP_GET, apiStatus);
-  server.on(F("/api/log"), HTTP_GET, apiLog);
-  server.on(F("/api/brilho"), HTTP_GET, apiBrilho);
-  server.on(F("/api/principal"), HTTP_GET, apiPrincipal);   // 0.7.7 (no lugar de /api/periodo e /api/par)
-  server.on(F("/api/graficos"), HTTP_GET, apiGraficos);
-  server.on(F("/api/rodizio"), HTTP_GET, apiRodizio);
-  server.on(F("/api/reiniciar"), HTTP_POST, apiReiniciar);
+  server.on(F("/api/brilho"), HTTP_POST, apiBrilho);
+  server.on(F("/api/principal"), HTTP_POST, apiPrincipal);   // 0.7.7 (no lugar de /api/periodo e /api/par)
+  server.on(F("/api/graficos"), HTTP_POST, apiGraficos);
+  server.on(F("/api/rodizio"), HTTP_POST, apiRodizio);
   server.on(F("/api/salvar"), HTTP_POST, apiSalvar);
   server.on(F("/api/padrao"), HTTP_POST, apiPadrao);
   server.on(F("/api/senha"), HTTP_POST, apiSenha);
-  server.on(F("/api/redes"), HTTP_GET, apiRedes);
+  server.on(F("/api/redes"), HTTP_POST, apiRedes);
   server.on(F("/api/wifi"), HTTP_POST, apiWifi);
-  server.on(F("/api/protecao"), HTTP_GET, apiProtecao);
-  server.on(F("/api/atualizacao"), HTTP_GET, apiAtualizacao);   // 0.7.2
+  server.on(F("/api/protecao"), HTTP_POST, apiProtecao);
+  server.on(F("/api/atualizacao"), HTTP_POST, apiAtualizacao);   // 0.7.2
   server.on(F("/api/instalar"), HTTP_POST, apiInstalar);         // 0.7.4
-  server.on(F("/api/cpu"), HTTP_GET, apiCpu);
+  server.on(F("/api/cpu"), HTTP_POST, apiCpu);
   if (DIAG) server.on(F("/api/zerar"), HTTP_POST, apiZerar);   // 0.7.9: sem estatísticas na Estável
-  server.on(F("/api/servidores"), HTTP_GET, apiServidores);
-  server.on(F("/api/dns"), HTTP_GET, apiDns);
-  server.on(F("/update"), HTTP_GET, []() {    // antes do ota.setup: vale esta página (com confirmação)
-    if (!autorizado(true)) return;
-    server.sendHeader(F("Cache-Control"), F("no-store"));
-    server.sendHeader(F("Content-Encoding"), F("gzip"));
-    server.send_P(200, "text/html; charset=utf-8", (PGM_P)PAGINA_OTA_GZ, sizeof PAGINA_OTA_GZ);
-  });
-  server.on(F("/update"), HTTP_POST, otaFim, otaDados);   // 0.6.9: OTA própria (ver otaDados)
-  server.collectHeaders("Origin", "Sec-Fetch-Site");    // 0.6.9: origemOk()
+  server.on(F("/api/servidores"), HTTP_POST, apiServidores);
+  server.on(F("/api/dns"), HTTP_POST, apiDns);
   server.onNotFound([]() { responder(404, "não encontrado"); });
   server.begin();
 }
@@ -4260,8 +4288,7 @@ static int atuPedaco(const char*& host, const char*& aberto, char* cam, char* lo
     if (st < 0) { atuErroP(PSTR("sem resposta de %s"), host); return 0; }
     if (st == 301 || st == 302 || st == 303 || st == 307 || st == 308) {
       if (!loc[0]) { atuErroP(PSTR("redirecionamento sem Location")); return 0; }
-      if (chunked || tam < 0 || tam > 2048 || fechar) { tls.stop(); aberto = nullptr; }
-      else if (tam > 0 && !lerBytes(trabalho, (size_t)tam > sizeof trabalho ? sizeof trabalho : (size_t)tam, prazo)) { tls.stop(); aberto = nullptr; }
+      atuDescartarCorpo(tam, fechar, chunked, aberto, prazo);
       if (!atuRedirecionar(loc, host, aberto, cam)) return 0;
       continue;
     }
@@ -4510,7 +4537,7 @@ static void setupSeguro() {
   iniciarWifi();
   server.on(F("/"), HTTP_GET, []() {
     if (!autorizado(true)) return;
-    server.sendHeader(F("Cache-Control"), F("no-store"));
+    cabecalhoPagina();
     server.send_P(200, "text/html; charset=utf-8", PAGINA_SEGURA);
   });
   server.on(F("/api/status"), HTTP_GET, []() {   // o que a página /update usa
@@ -4520,16 +4547,7 @@ static void setupSeguro() {
                "\"proxima_max\":\"%lu B\",\"proxima_max_b\":%lu}"), ESP.getSketchSize(), (unsigned long)livre, (unsigned long)livre);
     server.send(200, F("application/json"), trabalho);
   });
-  server.on(F("/api/log"), HTTP_GET, apiLog);
-  server.on(F("/api/reiniciar"), HTTP_POST, apiReiniciar);
-  server.on(F("/update"), HTTP_GET, []() {
-    if (!autorizado(true)) return;
-    server.sendHeader(F("Cache-Control"), F("no-store"));
-    server.sendHeader(F("Content-Encoding"), F("gzip"));
-    server.send_P(200, "text/html; charset=utf-8", (PGM_P)PAGINA_OTA_GZ, sizeof PAGINA_OTA_GZ);
-  });
-  server.on(F("/update"), HTTP_POST, otaFim, otaDados);
-  server.collectHeaders("Origin", "Sec-Fetch-Site");
+  rotasComuns();
   server.onNotFound([]() { responder(404, "não encontrado (modo seguro)"); });
   server.begin();
   registrar("modo seguro: página mínima pronta");

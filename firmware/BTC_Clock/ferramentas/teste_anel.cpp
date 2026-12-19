@@ -10,7 +10,7 @@ static int falhas = 0;
 
 template <size_t C> static std::string conteudo(const AnelTexto<C>& a) {
   std::string s;
-  a.percorrer([&](const char* p, size_t k) { s.append(p, k); });
+  char l[64]; a.percorrerLinhas(l, sizeof l, [&](char* p, size_t k) { s.append(p, k); });
   return s;
 }
 

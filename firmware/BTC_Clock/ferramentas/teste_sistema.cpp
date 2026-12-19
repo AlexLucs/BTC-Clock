@@ -37,15 +37,15 @@ int main() {
   EstadoSemWifi e2 = {"MinhaRede", "BTC-Clock", "k7m2-x9pq-4hrt", "192.168.4.1", "0.4.6", 47};
   semWifiDesenhar(s, e2, true); s.gravar("semwifi_046.ppm");
   logoDesenhar(s, "Página: http://192.168.4.1", "usuário admin, senha:", "k7m2-x9pq-4hrt", "0.4.6"); s.gravar("configurando_046.ppm");
-  acessoDesenhar(s, "Acesse 192.168.0.21", "Usuário: admin", "k7m2-x9pq-4hrt", "0.6.9"); s.gravar("acesso_069.ppm");
+  acessoDesenhar(s, "Acesse 192.168.0.50", "Usuário: admin", "k7m2-x9pq-4hrt", "0.6.9"); s.gravar("acesso_069.ppm");
   // 0.7.2: passada com verificação (cores em volta; faixa com o texto visível e apagado) e modo seguro
   for (int i = 0; i < 240 * 240; i++) s.img[i] = 0x07E0;          // verde (uma cor da passada)
   faixaDesenhar(s, 100, 139, "Procurando atualizações"); s.gravar("passada_verif_on.ppm");
   faixaDesenhar(s, 100, 139, nullptr); s.gravar("passada_verif_off.ppm");
-  logoDesenhar(s, "Modo seguro", "Acesse 192.168.0.21", "Senha: k7m2-x9pq-4hrt", "0.7.2"); s.gravar("modo_seguro.ppm");
+  logoDesenhar(s, "Modo seguro", "Acesse 192.168.0.50", "Senha: k7m2-x9pq-4hrt", "0.7.2"); s.gravar("modo_seguro.ppm");
   acessoDesenhar(s, "Acesse: conectando...", "Usuário: admin", "wmwm-mwmw-wmwm", "0.7.1"); s.gravar("acesso_largo.ppm");
   acessoDesenhar(s, "Acesse 192.168.4.1", "Usuário: admin", "Minha.Senha#Escolhida!2026", "0.7.1"); s.gravar("acesso_escolhida.ppm");
-  logoDesenhar(s, "Senha nova · 192.168.0.21", "usuário admin, senha:", "k7m2-x9pq-4hrt", "0.4.6"); s.gravar("senha_nova_046.ppm");
+  logoDesenhar(s, "Senha nova · 192.168.0.50", "usuário admin, senha:", "k7m2-x9pq-4hrt", "0.4.6"); s.gravar("senha_nova_046.ppm");
   logoDesenhar(s, "Página: http://192.168.4.1", "usuário admin, senha:", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", "0.4.6"); s.gravar("senha_32W_046.ppm");
   logoDesenhar(s, "Página: http://192.168.4.1", "usuário admin, senha:", "Abc!defg-1234567-ghIJ#kl", "0.4.6"); s.gravar("senha_24_046.ppm");
   printf("ok\n");
