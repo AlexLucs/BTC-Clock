@@ -29,6 +29,8 @@
 //  encontrada guardadas na configuração salva (antiga reserva), para valerem depois de faltar energia.
 // 0.8.4: só a página: lista dos pares da Binance numa janela (buscada pelo navegador) no lugar do link; resposta
 //  visual ao toque, botões bloqueados até o relógio responder e comando repetido ignorado.
+// 0.8.5: só as páginas: com uma janela aberta a página de baixo não rola; borda inteira na opção marcada;
+//  "Update" da /update bloqueado durante a conferência e o envio.
 // 0.8.1: página: lista de pares do menu editável e recentes (localStorage do navegador), link para os pares da
 // Binance; a Estável não mostra a variante nem a última instalação.
 // 0.8.0: variantes e canais unificados: Estável (-DESTAVEL=1, release "latest", manifest.txt, BTC_Clock_x.bin) e
@@ -156,7 +158,7 @@ size_t umm_get_oom_count(void);            // pedidos de memória recusados
 // Configuração fixa (a página de configuração entra na fase 4)
 // ---------------------------------------------------------------------------
 #define FW_NOME   "BTC Clock"
-#define FW_VERSAO "0.8.4"
+#define FW_VERSAO "0.8.5"
 // Variantes (0.7.9; 0.8.0: nomes e canais unificados). Variante = canal de atualização:
 //  - Estável (-DESTAVEL=1, build/compilar.sh ... estavel): sem o Diagnóstico, log só de eventos, estatísticas vazias
 //    (estat.h), página sem as partes de diagnóstico (pagina.h). Atualiza pela release "latest" (manifest.txt).

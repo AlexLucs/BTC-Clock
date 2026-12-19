@@ -19,7 +19,7 @@ details summary{cursor:pointer;color:#aaa;margin-top:8px}
 #jan>div{background:#181818;border:1px solid #f7931a;border-radius:8px;padding:16px;max-width:420px;margin:12px}
 .bloco{border-top:1px solid #2a2a2a;padding-top:4px;margin-top:4px}.bloco:first-of-type{border:0;margin:0;padding:0}
 .pill{border-radius:14px;padding:4px 12px}.pill.on,.seg button.on{background:#3a2a10;color:#f7931a;border-color:#f7931a}.pill.off{color:#666}
-.seg{display:inline-flex}.seg button{border-radius:0;margin-left:-1px}.seg button:first-child{border-radius:4px 0 0 4px}.seg button:last-child{border-radius:0 4px 4px 0}
+.seg{display:inline-flex}.seg button{border-radius:0;margin-left:-1px;position:relative}.seg .on{z-index:1}.seg button:first-child{border-radius:4px 0 0 4px}.seg button:last-child{border-radius:0 4px 4px 0}
 .chip{font-size:12px;padding:2px 8px;border-radius:4px;background:#222;color:#aaa}.chip.p{background:#3a2a10;color:#f7931a}
 #atb{border-top:1px solid #444;margin-top:6px;padding-top:6px}#atb b{color:#f7931a}
 .chips{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -32,7 +32,7 @@ select.mais{border-style:dashed;border-radius:16px;color:#aaa}
 button.lnk{color:#f7931a;font-size:13px;border:0;background:none;padding:6px 4px}button.lnk:hover{text-decoration:underline}
 #lj,#bl{display:none;position:fixed;inset:0;background:#000c;z-index:9;align-items:center;justify-content:center}
 #lj>div,#bl>div{background:#181818;border:1px solid #f7931a;border-radius:8px;padding:16px;max-width:440px;margin:12px}
-#bl>div{width:100%;box-sizing:border-box}#bll{height:50vh;overflow-y:auto;border-top:1px solid #2a2a2a}
+#bl>div{width:100%;box-sizing:border-box}html{scrollbar-gutter:stable}html.jn{overflow:hidden}#bll{height:50vh;overflow-y:auto;overscroll-behavior:contain;border-top:1px solid #2a2a2a}
 .bp{display:grid;grid-template-columns:104px minmax(0,1fr) 74px;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid #2a2a2a;font-size:14px}
 .bp b{overflow-wrap:anywhere}.bp span{color:#aaa}.bp button{padding:5px 0;font-size:13px}.bp .on{color:#5c5;border-color:#363}
 /* 0.8.4: toque (clareia na hora), botão à espera do relógio (bloqueado, girando) e controle à espera (pulsa) */
@@ -166,6 +166,8 @@ const PER=[['1h','1 h','20 velas de 3 min'],['2h','2 h','24 velas de 5 min'],['4
 const SW=['data-stream.binance.vision (padrão)','stream.binance.com:9443','stream.binance.com:443'],
 SH=['api.binance.com (padrão)','api-gcp.binance.com','data-api.binance.vision','api1.binance.com','api2.binance.com','api3.binance.com','api4.binance.com'];
 function $(i){return document.getElementById(i)}
+// 0.8.5: abre ou fecha uma janela; com alguma aberta, a página de baixo não rola
+function janela(i,v){$(i).style.display=v?'flex':'none';document.documentElement.classList.toggle('jn',['jan','lj','bl'].some(x=>$(x).style.display==='flex'))}
 // 0.6.3: o menu mostra o escolhido (valor) e, nos textos, o que está em uso quando ele falhou
 function marcar(id,l,pref,uso,volta){const s=$(id);if(!s.options.length)return;
 for(let i=0;i<s.options.length;i++){let t=l[i];if(uso!==pref){if(i===pref)t+=' — falhou'+(volta?'; nova tentativa em '+volta+' min':'');if(i===uso)t+=' — em uso'}
@@ -312,8 +314,8 @@ function chipL(s,bts){return '<span class="cpar">'+logo(base(s))+esc(rotPar(s))+
 function listaPintar(){$('ljl').innerHTML=PARES.length?PARES.map((s,i)=>chipL(s,'<button title="Tirar da lista" onclick="listaTirar('+i+')">×</button>')).join(''):'<span class="dica">Lista vazia: o menu mostra só os pares em uso.</span>';
 const rc=RECENTES.filter(x=>!PARES.includes(x));$('ljr').innerHTML=rc.length?rc.map(s=>chipL(s,'<button title="Fixar na lista" onclick="listaFixar(\''+s+'\')">↑</button><button title="Apagar dos recentes" onclick="recTirar(\''+s+'\')">×</button>')).join(''):'<span class="dica">nenhum</span>'}
 function listaSalvar(){gravar('btc_pares',PARES);listaPintar();pintar()}
-function listaAbrir(){pintar();$('ljm').textContent='';$('ljn').value='';listaPintar();$('lj').style.display='flex'}
-function listaFechar(){$('lj').style.display='none';pintar()}
+function listaAbrir(){pintar();$('ljm').textContent='';$('ljn').value='';listaPintar();janela('lj',1)}
+function listaFechar(){janela('lj');pintar()}
 function listaTirar(i){PARES=PARES.filter((_,k)=>k!==i);listaSalvar()}
 function listaFixar(s){if(!PARES.includes(s))PARES.push(s);listaSalvar()}
 function recTirar(s){RECENTES=RECENTES.filter(x=>x!==s);gravar('btc_recentes',RECENTES);listaPintar();pintar()}
@@ -352,8 +354,8 @@ let l=BIN.filter(x=>cota(x)&&tem(x)),n='';if(!l.length&&q&&binF!=='Todos'){l=BIN
 if(qs){const g=x=>x.s===qs||x.a===qs?0:x.s.startsWith(qs)?1:2;l.sort((x,y)=>g(x)-g(y))}
 $('bll').innerHTML=l.slice(0,150).map(x=>'<div class="bp"><b>'+x.s+'</b><span>'+esc(x.d)+'</span>'+binBotao(x.s)+'</div>').join('')||'<p class="dica">Nenhum par encontrado.</p>';
 $('bll').scrollTop=0;$('blm').textContent=n+(l.length>150?'150 de '+l.length+' pares; use a busca.':l.length+(l.length===1?' par.':' pares.'))+binNota}
-function binAbrir(){$('blq').value='';binF='BRL';BIN=null;$('bl').style.display='flex';binPintar();binCarregar()}
-function binFechar(){$('bl').style.display='none'}
+function binAbrir(){$('blq').value='';binF='BRL';BIN=null;janela('bl',1);binPintar();binCarregar()}
+function binFechar(){janela('bl')}
 $('blf').onclick=e=>{const f=e.target.dataset.f;if(f){binF=f;binPintar()}};
 $('bll').onclick=e=>{const s=e.target.dataset.s;if(!s)return;if(PARES.includes(s))PARES=PARES.filter(x=>x!==s);else PARES.push(s);listaSalvar();e.target.outerHTML=binBotao(s)};
 function recusa(t){pintar();dica(t)}
@@ -426,7 +428,7 @@ async function dns(ip){aviso('testando o DNS…',true);const r=await buscar('/ap
 // da página até o "Continuar", que entra com ela (o navegador costuma guardar a senha usada assim;
 // se não guardar, pede login uma vez).
 let tSt,tLog,ger=0;function parar(){ger++;clearTimeout(tSt);clearTimeout(tLog)}
-function mostrarSenha(t,titulo){$('jt').textContent=titulo;$('jsv').value=t;$('jm').textContent='';$('jan').style.display='flex';$('jsv').select()}
+function mostrarSenha(t,titulo){$('jt').textContent=titulo;$('jsv').value=t;$('jm').textContent='';janela('jan',1);$('jsv').select()}
 function copiar(){const c=$('jsv');c.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}
 if(!ok&&navigator.clipboard)navigator.clipboard.writeText(c.value).then(()=>$('jm').textContent='copiada');else $('jm').textContent=ok?'copiada':'selecione e copie (Ctrl+C)'}
 function entrar(sv){const x=new XMLHttpRequest();x.open('GET','/api/status',true,'admin',sv||$('jsv').value);x.onloadend=()=>location.reload();x.send()}
