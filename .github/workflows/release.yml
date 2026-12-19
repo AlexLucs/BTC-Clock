@@ -93,7 +93,7 @@ jobs:
           }
           conferir out/BTC_Clock.ino.bin "BTC Clock $VER" "$VER" "BTC_Clock_$VER.bin"
           conferir out_dev/BTC_Clock.ino.bin "BTC Clock $VER dev" "${VER}dev" "BTC_Clock_${VER}_dev.bin"
-          git archive --format=zip -o "out/BTC_Clock_${VER}_fonte.zip" HEAD firmware/BTC_Clock
+          git archive --format=zip -o "out/BTC_Clock_${VER}_fonte.zip" HEAD firmware/BTC_Clock LICENSE.md TERCEIROS.md licencas
 
       - name: Assinar e conferir o manifesto
         env:

@@ -29,6 +29,7 @@
 //  encontrada guardadas na configuração salva (antiga reserva), para valerem depois de faltar energia.
 // 0.8.4: só a página: lista dos pares da Binance numa janela (buscada pelo navegador) no lugar do link; resposta
 //  visual ao toque, botões bloqueados até o relógio responder e comando repetido ignorado.
+// 0.8.7: o resultado da troca de rede aparece no topo da página; salvar sem mudança vai ao log.
 // 0.8.6: revisão geral. Rotas que mudam algo só por POST (o navegador não manda Sec-Fetch-Site em http://: os GET
 //  aceitavam pedidos de outros sites); página não abre dentro de outra. Vigia e histórico sem o estouro de
 //  24,8 dias. OTA que falha na escrita não trava a seguinte. Salvar sem mudança não grava a flash. Página: aviso
@@ -162,7 +163,7 @@ size_t umm_get_oom_count(void);            // pedidos de memória recusados
 // Configuração fixa (a página de configuração entra na fase 4)
 // ---------------------------------------------------------------------------
 #define FW_NOME   "BTC Clock"
-#define FW_VERSAO "0.8.6"
+#define FW_VERSAO "0.8.7"
 // Variantes (0.7.9; 0.8.0: nomes e canais unificados). Variante = canal de atualização:
 //  - Estável (-DESTAVEL=1, build/compilar.sh ... estavel): sem o Diagnóstico, log só de eventos, estatísticas vazias
 //    (estat.h), página sem as partes de diagnóstico (pagina.h). Atualiza pela release "latest" (manifest.txt).
@@ -1266,6 +1267,7 @@ static void vigiarTesteWifi() {
     origemWifi = W_CFG;
     snprintf_P(wifiTesteResultado, sizeof wifiTesteResultado, PSTR("%s conectou e foi salva"), testeSsid);
     wifiTrocaT = agoraParede();
+    wifiTesteFalhaT = 0;                   // 0.8.7: senão o status mostrava a hora de uma falha anterior
     registrar("Wi-Fi: conectado à nova rede %s", testeSsid);
     salvarConfigP(true);
     if (modoAP) desligarAP();
@@ -3047,8 +3049,9 @@ static void vigiarPartida() {              // aos 10 s: a partida deixa de ser "
 // 0.6.8: o resultado era ignorado; 0.6.9: o texto da troca de rede diz se salvou
 static void salvarConfigP(bool) {
   CfgResultado r = salvarConfig();
-  if (r != CFG_OK)
-    snprintf_P(wifiTesteResultado, sizeof wifiTesteResultado, PSTR("%s conectou, mas NÃO foi salva (%s)"), testeSsid, cfgTexto(r));
+  if (r == CFG_OK) return;
+  snprintf_P(wifiTesteResultado, sizeof wifiTesteResultado, PSTR("%s conectou, mas NÃO foi salva (%s)"), testeSsid, cfgTexto(r));
+  wifiTesteFalhaT = agoraParede();         // 0.8.7: sem isto o status dizia só "conectada pela página"
 }
 
 #include "pagina.h"   // gerado por ferramentas/gerar_pagina.py a partir de ferramentas/pagina.html (gzip)
@@ -3700,7 +3703,11 @@ static void apiSalvar() {
   if (!autorizado()) return;
   registrar("Salvar pedido pela página (%s)", server.client().remoteIP().toString().c_str());   // 0.6.9
   // 0.8.6: nada mudou desde a última gravação: não gasta uma posição da flash
-  if (cfgExiste && !cfgErro[0] && crcAtual() == cfgCrcSalvo) { responder(200, "já estava salva"); return; }
+  if (cfgExiste && !cfgErro[0] && crcAtual() == cfgCrcSalvo) {
+    registrar("configuração já estava salva: nada gravado");   // 0.8.7
+    responder(200, "já estava salva");
+    return;
+  }
   CfgResultado r = salvarConfig();
   if (r == CFG_OK) responder(200, "salva");
   else server.send(500, F("text/plain; charset=utf-8"), cfgTexto(r));

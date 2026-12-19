@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later (baseado no WiFiClientSecure do core ESP8266; ver TERCEIROS.md)
 // Cliente TLS enxuto (ver tls_enxuto.h). O laço de E/S segue o do WiFiClientSecure do core 3.1.2
 // (_run_until, copiado do ssl_io.c da BearSSL), com as mesmas chamadas pela pilha separada.
 #include "tls_enxuto.h"

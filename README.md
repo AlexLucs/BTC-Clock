@@ -125,3 +125,13 @@ Em **Sistema → Atualizar firmware** (`http://<IP>/update`), escolha o `.bin` d
 - **Modo seguro:** se o firmware travar 3 vezes seguidas logo na partida, o relógio abre uma página mínima com *Atualizar firmware*, log e reiniciar, para gravar outra versão.
 - **Atualizador (`SDP_Atualizador`):** firmware mínimo que só serve para gravar outro firmware. Use sempre a versão mais recente.
 - **Adaptador USB-TTL (3,3 V):** último recurso, se nada responder. A porta USB do relógio só fornece energia; é preciso abrir o aparelho e ligar o adaptador nos pads TX, RX, GND e 3,3 V, com o GPIO0 no GND ao energizar.
+
+## Licença
+
+© 2026 AlexLucs. Uso, modificação e redistribuição **livres para fins não comerciais**, com citação da autoria, pela [PolyForm Noncommercial 1.0.0](LICENSE.md).
+
+- **Pode:** usar, estudar, modificar e compartilhar, com ou sem mudanças, sem finalidade comercial.
+- **Precisa:** ao compartilhar, incluir a licença (ou o endereço dela) e a linha `Required Notice: Copyright 2026 AlexLucs (https://github.com/AlexLucs/BTC-Clock)`.
+- **Não pode:** usar ou vender comercialmente o projeto ou uma adaptação dele. Para isso, peça autorização ao autor.
+
+Este resumo não substitui o texto da licença. Os componentes de terceiros têm licenças próprias: veja [TERCEIROS.md](TERCEIROS.md).

@@ -237,7 +237,7 @@ rodar()})}
 // 0.8.6: duas consultas seguidas sem resposta: avisa e esmaece o status, que fica parado no último valor
 let visto=Date.now(),mudo=0;
 function contato(r){if(r){visto=Date.now();mudo=0}else mudo++;semContato()}
-function semContato(){const s=mudo>1&&!instalando;document.body.classList.toggle('sc',s);const t=s?'Sem contato com o relógio há '+Math.round((Date.now()-visto)/1000)+' s; o status abaixo é o último recebido.':'';if($('scm').textContent!==t)$('scm').textContent=t}
+function semContato(){const s=mudo>1&&!instalando;document.body.classList.toggle('sc',s);const t=s?'Sem contato com o relógio há '+Math.round((Date.now()-visto)/1000)+' s'+(testeWifi?' (testando a rede nova, até 25 s).':'; o status abaixo é o último recebido.'):'';if($('scm').textContent!==t)$('scm').textContent=t}
 setInterval(semContato,1000);
 async function rodar(){if(rodando)return;rodando=true;
 while(fila.length){const it=fila.shift();let r=null;const m0=mud,q0=quieta();
@@ -255,7 +255,7 @@ adiar[f.name]=setTimeout(()=>{esperando.delete(f.name);alvo=e&&e.type==='number'
 async function st(){try{const r=await buscar('/api/status',null,'st');if(!r||!r.ok)return;const limpo=!!r.limpo;const j=await r.json();
 tabela('st',S,j);/*diag*/tabela('dg2',D,j);/*fim*/$('ver').textContent=String(j.versao).replace('BTC Clock ','');
 $('cfg').textContent=j.cfg;$('cfg').className=j.cfg_igual?'ok':'ruim';$('bs').classList.toggle('destaque',!j.cfg_igual);
-$('wc').textContent=j.wifi_cfg;$('wt').textContent=j.wifi_troca||'';$('wtl').style.display=j.wifi_troca?'':'none';$('pi').textContent=j.protecao;
+$('wc').textContent=j.wifi_cfg;$('wt').textContent=j.wifi_troca||'';$('wtl').style.display=j.wifi_troca?'':'none';$('pi').textContent=j.protecao;fimTesteWifi(j);
 /*diag*/$('cpum').textContent='medida: '+j.cpu_medida+' MHz';/*fim*/
 $('brl').textContent=j.cpu_mhz>80?'A 160 MHz o brilho vai até 50% (agora: '+j.brilho_ef+'%).':'';
 // Os controles só são preenchidos ao abrir a página e depois de uma mudança: a atualização
@@ -456,7 +456,11 @@ async function gerarSenha(){if(!confirm('Trocar a senha por uma aleatória nova?
 parar();const r=await buscar('/api/senha',{method:'POST',body:new URLSearchParams({gerar:1})},null,1);if(!r){iniciar();return aviso('sem resposta do relógio',false)}const t=await r.text();if(!r.ok){iniciar();return aviso(t,false)}mostrarSenha(t,'Senha nova:')}
 async function redes(){aviso('procurando redes…',true);const r=await buscar('/api/redes',{method:'POST',body:new URLSearchParams()},'redes',1);if(!r||!r.ok)return aviso(r?await r.text():'sem resposta do relógio',false);const l=await r.json();const s=$('rl');s.innerHTML='<option value="">—</option>';
 l.sort((a,b)=>b.rssi-a.rssi).forEach(n=>{const o=document.createElement('option');o.value=n.ssid;o.textContent=n.ssid+' ('+sinal(n.rssi)+(n.aberta?', aberta':'')+')';s.appendChild(o)});aviso(l.length+' rede(s) encontrada(s)',true)}
-function wifi(){if(!$('ws').value)return aviso('informe o SSID',false);post('/api/wifi',{ssid:$('ws').value,senha:$('wp').value});$('wp').value=''}
+// 0.8.7: o teste derruba a conexão por até 25 s; quando o relógio volta, o resultado aparece no topo e fica lá
+let testeWifi=false;
+function fimTesteWifi(j){if(!testeWifi||j.wifi==='testando a nova rede'||!j.wifi_troca)return;testeWifi=false;
+const falhou=/não conectou|NÃO foi salva/.test(j.wifi_troca);aviso('Wi-Fi: '+j.wifi_troca,!falhou);clearTimeout(aviso.t)}
+function wifi(){if(!$('ws').value)return aviso('informe o SSID',false);post('/api/wifi',{ssid:$('ws').value,senha:$('wp').value}).then(ok=>{if(ok)testeWifi=true});$('wp').value=''}
 function esquecer(){if(confirm('Esquecer a rede configurada? Vale a do SDK/original na próxima conexão.'))post('/api/wifi',{ssid:''})}
 async function senha(){if($('s1').value!==$('s2').value)return aviso('as senhas não conferem',false);
 const sv=$('s1').value;parar();const r=await buscar('/api/senha',{method:'POST',body:new URLSearchParams({nova:sv,confirma:$('s2').value})},null,1);

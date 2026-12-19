@@ -89,6 +89,11 @@ def atender(c):
                 if arg in q: STATUS[chave]=conv(q[arg][0])
             resp(c,200,'text/plain; charset=utf-8','ok',ka)
         elif rota=='/api/redes': resp(c,200,'application/json','[{"ssid":"MinhaRede","rssi":-40,"canal":6,"aberta":false}]',ka)
+        elif rota=='/api/wifi':                      # 0.8.7: responde, some durante o teste e volta com o resultado
+            q=urllib.parse.parse_qs(cam.partition('?')[2]); n=q.get('ssid',[''])[0]
+            resp(c,200,'text/plain; charset=utf-8','testando a nova rede por até 25 s; se não conectar, volta à anterior',False); c.close()
+            time.sleep(cfg.get('teste_wifi',6)); simult[0]-=1
+            STATUS['wifi_troca']=n+(' não conectou; mantida a anterior (19/12 09:56)' if q.get('senha',[''])[0].startswith('errada') else ' conectada pela página em 19/12 10:02'); return
         elif rota=='/api/salvar': resp(c,200,'text/plain; charset=utf-8','salva',ka)
         elif rota.startswith('/api/'): resp(c,200,'text/plain; charset=utf-8','',ka)
         else: resp(c,404,'text/plain','não encontrado',ka)

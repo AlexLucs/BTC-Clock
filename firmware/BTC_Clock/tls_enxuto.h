@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later (baseado no WiFiClientSecure do core ESP8266; ver TERCEIROS.md)
 // Cliente TLS enxuto (0.5.0): a BearSSL do core chamada direto, só com o que a Binance usa.
 //
 // Medido em 24/11/2026 (ferramentas/medir_binance.py): os quatro servidores (data-api e
