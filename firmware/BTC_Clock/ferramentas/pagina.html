@@ -29,9 +29,21 @@ details summary{cursor:pointer;color:#aaa;margin-top:8px}
 select.mais{border-style:dashed;border-radius:16px;color:#aaa}
 .gl{display:grid;grid-template-columns:22px minmax(0,1fr) minmax(0,1fr) 28px;gap:8px;align-items:center;padding:5px 0;border-top:1px solid #2a2a2a}
 .gl:first-child{border:0}.gl .n{color:#777;font-size:13px}.gl .x{padding:4px 0;color:#888}.gl .x:hover{color:#e66}
-a.lnk{color:#f7931a;font-size:13px;text-decoration:none}a.lnk:hover{text-decoration:underline}
-#lj{display:none;position:fixed;inset:0;background:#000c;z-index:9;align-items:center;justify-content:center}
-#lj>div{background:#181818;border:1px solid #f7931a;border-radius:8px;padding:16px;max-width:440px;margin:12px}
+button.lnk{color:#f7931a;font-size:13px;border:0;background:none;padding:6px 4px}button.lnk:hover{text-decoration:underline}
+#lj,#bl{display:none;position:fixed;inset:0;background:#000c;z-index:9;align-items:center;justify-content:center}
+#lj>div,#bl>div{background:#181818;border:1px solid #f7931a;border-radius:8px;padding:16px;max-width:440px;margin:12px}
+#bl>div{width:100%;box-sizing:border-box}#bll{height:50vh;overflow-y:auto;border-top:1px solid #2a2a2a}
+.bp{display:grid;grid-template-columns:104px minmax(0,1fr) 74px;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid #2a2a2a;font-size:14px}
+.bp b{overflow-wrap:anywhere}.bp span{color:#aaa}.bp button{padding:5px 0;font-size:13px}.bp .on{color:#5c5;border-color:#363}
+/* 0.8.4: toque (clareia na hora), botão à espera do relógio (bloqueado, girando) e controle à espera (pulsa) */
+button,.botao{touch-action:manipulation}button:active,.botao:active{transform:scale(.95);filter:brightness(1.5)}
+.toc{animation:toc .3s}@keyframes toc{0%{transform:scale(.93);filter:brightness(1.8)}}
+button:disabled{opacity:.5}button.ocup{position:relative;pointer-events:none;color:transparent!important}
+button.ocup::after{content:"";position:absolute;left:50%;top:50%;width:10px;height:10px;margin:-7px;border:2px solid #f7931a;border-right-color:transparent;border-radius:50%;animation:gira .7s linear infinite}
+#bs.ocup{color:#ddd!important;background:#222;border-color:#f7931a}#bs.ocup::after{left:16px}
+#bs.salvo{background:#143014;color:#7d7;border-color:#5c5}#bs.falhou{background:#3a1515;color:#f99;border-color:#e66}
+.esp{animation:pulsa .5s infinite alternate}
+@keyframes gira{to{transform:rotate(360deg)}}@keyframes pulsa{to{opacity:.4}}
 #lj .cpar{padding-right:2px}#ljn{width:140px;text-transform:uppercase}
 #jsv{font:22px monospace;width:100%;box-sizing:border-box;text-align:center;margin:10px 0;color:#f7931a}
 </style></head><body>
@@ -46,10 +58,10 @@ a.lnk{color:#f7931a;font-size:13px;text-decoration:none}a.lnk:hover{text-decorat
 <section><h2>Telas e rodízio</h2>
 <div class="bloco"><div class="linha"><b class="rot">Principal</b><label><input type="checkbox" id="lp" onchange="rodizio()"> mostrar</label> por <input type="number" min="1" max="3600" id="dp" oninput="adiar(rodizio)"> s cada par</div>
 <div class="linha"><span class="rot">Variação</span><span class="seg" id="vds"><button data-v="0">24 h</button><button data-v="1">No dia (desde 00:00)</button></span></div>
-<div class="linha"><span class="rot">Pares</span><span id="pchips" class="chips"></span><a class="lnk" href="https://www.binance.com/pt-BR/markets/overview" target="_blank" rel="noopener" title="Lista de pares da Binance (abre em outra aba)">Pares da Binance ↗</a></div></div>
+<div class="linha"><span class="rot">Pares</span><span id="pchips" class="chips"></span><button class="lnk" onclick="binAbrir()">Pares da Binance</button></div></div>
 <div class="bloco"><div class="linha"><b class="rot">Gráficos</b><label><input type="checkbox" id="lg" onchange="rodizio()"> mostrar</label> por <input type="number" min="1" max="3600" id="dg" oninput="adiar(rodizio)"> s cada</div>
 <div id="glista" style="max-width:520px"></div>
-<div class="linha"><button id="gmais" onclick="grafMais()">+ Gráfico</button><a class="lnk" href="https://www.binance.com/pt-BR/markets/overview" target="_blank" rel="noopener" title="Lista de pares da Binance (abre em outra aba)">Pares da Binance ↗</a></div>
+<div class="linha"><button id="gmais" onclick="grafMais()">+ Gráfico</button><button class="lnk" onclick="binAbrir()">Pares da Binance</button></div>
 <div class="linha"><span class="rot">Ordem</span><span class="seg" id="its"><button data-v="0">Principal, depois os gráficos</button><button data-v="1">Cada par com os gráficos dele</button></span></div>
 <div class="linha"><span class="rot">Sequência</span><span id="seq" class="linha" style="margin:0;gap:4px"></span></div>
 <div class="dica" id="pd"></div></div></section>
@@ -126,10 +138,14 @@ a.lnk{color:#f7931a;font-size:13px;text-decoration:none}a.lnk:hover{text-decorat
 <div id="lj"><div><b style="color:#f7931a">Pares do menu</b>
 <div class="dica">Guardados neste navegador; um par em uso fica no menu.</div>
 <div class="linha chips" id="ljl"></div>
-<div class="linha"><input id="ljn" placeholder="SOLBRL" maxlength="15" onkeydown="if(event.key==='Enter')listaAdd()"><button onclick="listaAdd()">Adicionar</button><a class="lnk" href="https://www.binance.com/pt-BR/markets/overview" target="_blank" rel="noopener" title="Lista de pares da Binance (abre em outra aba)">Pares da Binance ↗</a></div>
+<div class="linha"><input id="ljn" placeholder="SOLBRL" maxlength="15" onkeydown="if(event.key==='Enter')listaAdd()"><button id="lja" onclick="listaAdd()">Adicionar</button><button class="lnk" onclick="binAbrir()">Pares da Binance</button></div>
 <div class="dica">Recentes (digitados em “Outro…”, até 5)</div>
 <div class="linha chips" id="ljr"></div>
 <div class="linha"><button onclick="listaPadrao()">Restaurar padrão</button><button class="destaque" onclick="listaFechar()">Fechar</button><span id="ljm" class="dica"></span></div></div></div>
+<div id="bl"><div><b style="color:#f7931a">Pares da Binance</b>
+<div class="linha"><input id="blq" placeholder="buscar: btc ou bitcoin" style="flex:1;min-width:0" oninput="binPintar()"><button onclick="binFechar()">Fechar</button></div>
+<div class="linha"><span class="seg" id="blf"></span></div>
+<div id="bll"></div><div class="dica" id="blm"></div></div></div>
 <script>
 // [chave, rótulo] — '#' abre um grupo
 const S=[['#','Cotação'],['par','Pares da Principal'],['cotacao','Preço e variação 24 h (1º par)'],['var_dia','Variação no dia'],['idade_s','Última confirmação da Binance'],['ws','WebSocket'],['par_d0','Pares em uso'],['par_d1',''],['par_d2',''],['ultimo_erro','Último erro'],
@@ -178,7 +194,29 @@ const fila=[];let rodando=false,mud=0,pendCmd=0;
 document.addEventListener('input',()=>mud++,true);document.addEventListener('change',()=>mud++,true);
 const esperando=new Set();   // campos com envio adiado
 function quieta(){return !pendCmd&&!esperando.size}
-function buscar(u,op,chave,cmd){return new Promise(ok=>{const it={u,op,chave,cmd,ok};
+// 0.8.4: resposta visual. "alvo" é o controle que a pessoa acabou de tocar; o pedido que sai dele o marca
+// até a resposta (no mínimo 0,6 s): botão bloqueado e girando; seletor, campo ou opção só pulsa (dá para
+// mudar de novo: vale a última). A lista de pares e a de gráficos são refeitas a cada mudança: pulsa a área.
+let alvo=null,ultimo=null,nCmd=0;
+const AREA={'/api/principal':'pchips','/api/graficos':'glista'};
+function tocar(e){alvo=e;setTimeout(()=>{if(alvo===e)alvo=null},0)}
+function espera(e,p){if(!e)return p;const c=e.tagName==='BUTTON'&&!e.closest('.seg')?'ocup':'esp',t0=Date.now();
+e.nEsp=(e.nEsp||0)+1;e.classList.add(c);
+const fim=()=>setTimeout(()=>{if(!--e.nEsp)e.classList.remove(c)},Math.max(0,600-Date.now()+t0));p.then(fim,fim);return p}
+// 2º toque de um toque duplo (detail > 1) e toque em botão à espera não chegam ao botão
+document.addEventListener('click',ev=>{const b=ev.target.closest&&ev.target.closest('button,.botao');if(!b)return;
+if(ev.detail>1||b.classList.contains('ocup')){ev.stopPropagation();ev.preventDefault();return}
+b.classList.remove('toc');void b.offsetWidth;b.classList.add('toc');tocar(b)},true);
+document.addEventListener('animationend',ev=>{if(ev.animationName==='toc')ev.target.classList.remove('toc')});
+document.addEventListener('change',ev=>tocar(ev.target),true);
+// Comando igual ao último ainda pendente é ignorado (a promessa nunca resolve: quem responde é o 1º)
+function buscar(u,op,chave,cmd){const id=u+'|'+(op&&op.body||'');
+if(cmd){if(ultimo===id)return new Promise(()=>{});ultimo=id;nCmd++}
+const p=enfileirar(u,op,chave,cmd);
+if(cmd){const n=nCmd;p.then(()=>{if(n===nCmd)ultimo=null})}
+if(cmd&&AREA[rota(u)])espera($(AREA[rota(u)]),p);
+return espera(alvo,p)}
+function enfileirar(u,op,chave,cmd){return new Promise(ok=>{const it={u,op,chave,cmd,ok};
 const i=chave?fila.findIndex(x=>x.chave===chave):-1;
 if(cmd)pendCmd++;
 if(i>=0){if(fila[i].cmd)pendCmd--;fila[i].ok(null);fila[i]=it}else if(cmd){const k=fila.findIndex(x=>!x.cmd);if(k<0)fila.push(it);else fila.splice(k,0,it)}else fila.push(it);
@@ -193,10 +231,11 @@ if(r&&it.chave==='st')r.limpo=q0&&quieta()&&m0===mud;   // o status reflete tudo
 it.ok(r)}rodando=false}
 function rota(u){return u.split('?')[0]}
 // campos numéricos: o pedido sai 1 s depois do último clique ou tecla
-function adiar(f){clearTimeout(adiar[f.name]);esperando.add(f.name);adiar[f.name]=setTimeout(()=>{esperando.delete(f.name);f()},1000)}
+function adiar(f){const e=document.activeElement;clearTimeout(adiar[f.name]);esperando.add(f.name);
+adiar[f.name]=setTimeout(()=>{esperando.delete(f.name);alvo=e&&e.type==='number'?e:null;f();alvo=null},1000)}
 async function st(){try{const r=await buscar('/api/status',null,'st');if(!r||!r.ok)return;const limpo=!!r.limpo;const j=await r.json();
 tabela('st',S,j);/*diag*/tabela('dg2',D,j);/*fim*/$('ver').textContent=String(j.versao).replace('BTC Clock ','');
-$('cfg').textContent=j.cfg;$('cfg').className=j.cfg_igual?'ok':'ruim';$('bs').className=j.cfg_igual?'':'destaque';
+$('cfg').textContent=j.cfg;$('cfg').className=j.cfg_igual?'ok':'ruim';$('bs').classList.toggle('destaque',!j.cfg_igual);
 $('wc').textContent=j.wifi_cfg;$('wt').textContent=j.wifi_troca||'';$('wtl').style.display=j.wifi_troca?'':'none';$('pi').textContent=j.protecao;
 /*diag*/$('cpum').textContent='medida: '+j.cpu_medida+' MHz';/*fim*/
 $('brl').textContent=j.cpu_mhz>80?'A 160 MHz o brilho vai até 50% (agora: '+j.brilho_ef+'%).':'';
@@ -247,7 +286,7 @@ $('pchips').innerHTML=princ.map((s,i)=>'<span class="cpar">'+logo(base(s))+esc(r
 $('glista').innerHTML=graf.map((g,i)=>'<div class="gl"><span class="n">'+(i+1)+'</span><select onchange="grafMuda('+i+',\'p\',this)">'+opcoes2(PER,g.p)+'</select>'+
 '<select onchange="grafMuda('+i+',\'s\',this)">'+opcoesPar(g.s)+'</select>'+(graf.length>1?'<button class="x" title="Tirar" onclick="grafTirar('+i+')">×</button>':'<span></span>')+'</div>').join('');
 $('gmais').style.display=graf.length<3?'':'none';
-for(const[id,x]of[['vds',vdSel],['its',itSel]])for(const b of $(id).children)b.className=+b.dataset.v===x?'on':'';
+for(const[id,x]of[['vds',vdSel],['its',itSel]])for(const b of $(id).children)b.classList.toggle('on',+b.dataset.v===x);
 const lp=$('lp').checked,lg=$('lg').checked;
 // a mesma sequência do firmware (graficos.h, seqRodizio): gráficos do menor período ao maior
 const ord=graf.map((g,i)=>[g,i]).sort((a,b)=>PER.findIndex(x=>x[0]===a[0].p)-PER.findIndex(x=>x[0]===b[0].p)||a[1]-b[1]).map(x=>x[0]);
@@ -279,11 +318,44 @@ function listaTirar(i){PARES=PARES.filter((_,k)=>k!==i);listaSalvar()}
 function listaFixar(s){if(!PARES.includes(s))PARES.push(s);listaSalvar()}
 function recTirar(s){RECENTES=RECENTES.filter(x=>x!==s);gravar('btc_recentes',RECENTES);listaPintar();pintar()}
 function listaPadrao(){if(confirm('Voltar a lista do menu para '+PARES0.map(rotPar).join(', ')+'? Os recentes ficam.')){PARES=PARES0.slice();listaSalvar()}}
-async function listaAdd(){const s=$('ljn').value.trim().toUpperCase().replace('/','');if(!s)return;
+async function listaAdd(){if($('lja').nEsp)return;const s=$('ljn').value.trim().toUpperCase().replace('/','');if(!s)return;
 if(!/^[A-Z0-9]{5,15}$/.test(s)){$('ljm').textContent='par inválido: '+s;return}
 if(PARES.includes(s)){$('ljm').textContent=rotPar(s)+' já está na lista';return}
-$('ljm').textContent='conferindo '+s+' na Binance…';const e=await parExiste(s);if(e){$('ljm').textContent=s+': '+e;return}
+$('ljm').textContent='conferindo '+s+' na Binance…';const e=await espera($('lja'),parExiste(s));if(e){$('ljm').textContent=s+': '+e;return}
 PARES.push(s);$('ljn').value='';$('ljm').textContent='';listaSalvar()}
+// 0.8.4: todos os pares em negociação, buscados na Binance pelo navegador (o relógio não participa) ao abrir
+// a janela e guardados por 1 dia (btc_binance: hora e "BASE/COTAÇÃO" separados por espaço). A Binance só
+// informa siglas: os nomes das moedas mais conhecidas estão aqui; as outras aparecem pela sigla.
+const NOMES=Object.fromEntries(('BTC:Bitcoin,ETH:Ethereum,USDT:Tether,BNB:BNB,SOL:Solana,XRP:XRP,USDC:USD Coin,DOGE:Dogecoin,ADA:Cardano,TRX:TRON,AVAX:Avalanche,LINK:Chainlink,TON:Toncoin,SHIB:Shiba Inu,DOT:Polkadot,LTC:Litecoin,BCH:Bitcoin Cash,XLM:Stellar,SUI:Sui,HBAR:Hedera,UNI:Uniswap,PEPE:Pepe,NEAR:NEAR Protocol,APT:Aptos,ICP:Internet Computer,ETC:Ethereum Classic,POL:Polygon,AAVE:Aave,ATOM:Cosmos,ARB:Arbitrum,OP:Optimism,FIL:Filecoin,ALGO:Algorand,VET:VeChain,RENDER:Render,FET:Artificial Superintelligence Alliance,INJ:Injective,TAO:Bittensor,WLD:Worldcoin,ENA:Ethena,ONDO:Ondo,SEI:Sei,TIA:Celestia,STX:Stacks,GRT:The Graph,LDO:Lido DAO,BONK:Bonk,WIF:dogwifhat,FLOKI:Floki,JUP:Jupiter,MKR:Maker,SAND:The Sandbox,MANA:Decentraland,AXS:Axie Infinity,GALA:Gala,CHZ:Chiliz,CRV:Curve,CAKE:PancakeSwap,XTZ:Tezos,THETA:Theta,DASH:Dash,ZEC:Zcash,TRUMP:Official Trump,PAXG:PAX Gold,WBTC:Wrapped Bitcoin,'+
+'FDUSD:First Digital USD,TUSD:TrueUSD,DAI:Dai,BRL:Real,USD:Dólar,EUR:Euro,TRY:Lira turca,JPY:Iene,ARS:Peso argentino,MXN:Peso mexicano,COP:Peso colombiano,ZAR:Rand,PLN:Zloty,RON:Leu romeno,CZK:Coroa tcheca,UAH:Hryvnia,IDR:Rupia indonésia').split(',').map(x=>x.split(':')));
+const ORDEM=Object.keys(NOMES),FILTROS=['BRL','USDT','USDC','EUR','BTC','Todos'],UM_DIA=864e5;
+let BIN=null,binF='BRL',binNota='';
+function semAcento(t){return t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase()}
+function binMontar(l){BIN=l.map(x=>{const[a,c]=x.split('/'),d=(NOMES[a]||a)+' / '+(NOMES[c]||c),o=ORDEM.indexOf(a);return{s:a+c,a,c,d,k:semAcento(d),o:o<0?999:o}})
+.sort((x,y)=>x.o-y.o||(x.a<y.a?-1:x.a>y.a?1:0)||FILTROS.indexOf(y.c)-FILTROS.indexOf(x.c))}
+async function binCarregar(){let g=null;try{g=JSON.parse(localStorage.getItem('btc_binance'))}catch(e){}
+if(!g||!(g.t>0)||typeof g.l!=='string'||!g.l)g=null;
+binNota='';if(g&&Date.now()-g.t<UM_DIA){binMontar(g.l.split(' '));return binPintar()}
+$('bll').innerHTML='<p class="esp">Buscando os pares na Binance…</p>';$('blm').textContent='';
+const c=new AbortController(),t=setTimeout(()=>c.abort(),30000);
+try{const r=await fetch('https://data-api.binance.vision/api/v3/exchangeInfo?symbolStatus=TRADING&showPermissionSets=false',{signal:c.signal});
+if(!r.ok)throw 0;const l=(await r.json()).symbols.filter(x=>x.status==='TRADING'&&x.isSpotTradingAllowed!==false&&/^[A-Z0-9]{5,15}$/.test(x.symbol)&&x.symbol===x.baseAsset+x.quoteAsset).map(x=>x.baseAsset+'/'+x.quoteAsset);
+if(!l.length)throw 0;try{localStorage.setItem('btc_binance',JSON.stringify({t:Date.now(),l:l.join(' ')}))}catch(e){}binMontar(l)}
+catch(e){if(!g){$('bll').innerHTML='<p class="ruim">Não deu para buscar os pares na Binance a partir deste navegador.</p><button onclick="binCarregar()">Tentar de novo</button>';return}
+binMontar(g.l.split(' '));binNota=' Lista de '+new Date(g.t).toLocaleDateString('pt-BR')+' (sem acesso à Binance agora).'}
+finally{clearTimeout(t)}binPintar()}
+function binBotao(s){const n=PARES.includes(s);return '<button data-s="'+s+'"'+(n?' class="on" title="Tirar da lista">✓ na lista':' title="Pôr no menu de pares">+ Lista')+'</button>'}
+function binPintar(){$('blf').innerHTML=FILTROS.map(f=>'<button data-f="'+f+'"'+(f===binF?' class="on"':'')+'>'+f+'</button>').join('');if(!BIN)return;
+const q=semAcento($('blq').value.trim()),qs=q.replace(/[^A-Z0-9]/g,'');
+const tem=x=>!q||(qs&&x.s.includes(qs))||x.k.includes(q),cota=x=>binF==='Todos'||x.c===binF;
+let l=BIN.filter(x=>cota(x)&&tem(x)),n='';if(!l.length&&q&&binF!=='Todos'){l=BIN.filter(tem);if(l.length)n='Nenhum em '+binF+'; mostrando todos. '}
+if(qs){const g=x=>x.s===qs||x.a===qs?0:x.s.startsWith(qs)?1:2;l.sort((x,y)=>g(x)-g(y))}
+$('bll').innerHTML=l.slice(0,150).map(x=>'<div class="bp"><b>'+x.s+'</b><span>'+esc(x.d)+'</span>'+binBotao(x.s)+'</div>').join('')||'<p class="dica">Nenhum par encontrado.</p>';
+$('bll').scrollTop=0;$('blm').textContent=n+(l.length>150?'150 de '+l.length+' pares; use a busca.':l.length+(l.length===1?' par.':' pares.'))+binNota}
+function binAbrir(){$('blq').value='';binF='BRL';BIN=null;$('bl').style.display='flex';binPintar();binCarregar()}
+function binFechar(){$('bl').style.display='none'}
+$('blf').onclick=e=>{const f=e.target.dataset.f;if(f){binF=f;binPintar()}};
+$('bll').onclick=e=>{const s=e.target.dataset.s;if(!s)return;if(PARES.includes(s))PARES=PARES.filter(x=>x!==s);else PARES.push(s);listaSalvar();e.target.outerHTML=binBotao(s)};
 function recusa(t){pintar();dica(t)}
 function limite(p,g){if(new Set([...p,...g.map(x=>x.s)]).size>3){recusa('No máximo 3 pares diferentes somando a Principal e os gráficos.');return false}return true}
 function enviarP(p){if(!limite(p,graf))return;princ=p;pintar();cmd('/api/principal?pares='+p.join(','))}
@@ -310,7 +382,7 @@ $('ats').innerHTML=s;$('atv').disabled=!!j.atu_verificando;
 let d=[];if(j.atu_ultima)d.push('última: '+esc(j.atu_ultima));d.push('próxima: '+esc(j.atu_proxima||'-'));
 $('atu').innerHTML=d.join(' · ');$('ate').textContent=j.atu_erro||'';$('ati').textContent=[j.atu_auto_txt?j.atu_auto_txt.charAt(0).toUpperCase()+j.atu_auto_txt.slice(1):'',/*diag*/j.atu_inst?'Última instalação: '+j.atu_inst:''/*fim*/].filter(x=>x).join(' · ');
 const b=$('atb');if(!nova){b.style.display='none';return}b.style.display='';
-if(instalando)return;
+if(instalando||b.querySelector('.ocup'))return;
 b.innerHTML='Versão nova: <b>'+esc(j.atu_versao)+'</b>'+(j.atu_notas?' — '+esc(j.atu_notas):'')+' '+
 (j.atu_cabe?'<button class="destaque" onclick="instalar(\''+esc(j.atu_versao)+'\')">Instalar agora</button>':'')+
 ' <a class="botao" target="_blank" rel="noopener" href="'+url+'">Ver no GitHub</a>'+
@@ -330,7 +402,20 @@ if(s>600){b.innerHTML='O relógio não voltou em 10 min. Confira a tela dele.';r
 async function verificar(){$('ats').textContent='verificando…';$('atv').disabled=true;await cmd('/api/atualizacao?verificar=1')}
 function verifLiga(c){if(!c.checked&&!confirm('Desligar a verificação de atualizações?\n\nO relógio deixa de avisar versões novas: correções de falhas (inclusive de segurança) e funções novas não chegam até você verificar à mão. Recomendado: deixar ligada.')){c.checked=true;return}
 cmd('/api/atualizacao?liga='+(c.checked?1:0))}
-function salvar(){post('/api/salvar')}
+// 0.8.4: o próprio botão mostra o andamento. Cada gravação ocupa uma posição da flash: com "Salvo" na tela
+// e nenhum comando depois dele, outro toque não grava de novo.
+async function salvar(){const b=$('bs');if(salvar.t&&salvar.n===nCmd)return;clearTimeout(salvar.t);salvar.t=0;
+if(!salvar.r){salvar.r=b.textContent;b.style.minWidth=b.offsetWidth+'px'}
+const mostra=(t,c)=>{b.textContent=t;b.classList.remove('salvo','falhou');if(c)b.classList.add(c)};
+mostra('Salvando…');aviso('',true);
+// campo de número recém-mudado ainda não enviado (espera de 1 s): sai antes, para entrar na gravação
+const r=await espera(b,(async()=>{while(esperando.size)await new Promise(f=>setTimeout(f,50));
+return buscar('/api/salvar',{method:'POST',body:new URLSearchParams()},null,1)})());
+const ok=!!r&&r.ok,t=ok?'':r?await r.text():'sem resposta do relógio';
+while(b.nEsp)await new Promise(f=>setTimeout(f,50));
+mostra(ok?'Salvo ✓':r?'Não salvou':'Sem resposta',ok?'salvo':'falhou');aviso(t,ok);preencher=true;st();
+if(ok)salvar.n=nCmd;else salvar.n=-1;
+salvar.t=setTimeout(()=>{salvar.t=0;mostra(salvar.r)},ok?2000:4000)}
 // 0.7.6: lista de DNS; "Outro…" abre o campo de IP (um IP salvo fora da lista aparece nele)
 function dnsMostrar(ip){const v=ip==='9.9.9.9'?'':ip;const na=[...$('dnss').options].some(o=>o.value===v&&v!=='outro');
 $('dnss').value=na?v:'outro';$('dnso').style.display=na?'none':'';if(!na)$('dns').value=ip||''}
@@ -357,7 +442,7 @@ async function senha(){if($('s1').value!==$('s2').value)return aviso('as senhas 
 const sv=$('s1').value;parar();const r=await buscar('/api/senha',{method:'POST',body:new URLSearchParams({nova:sv,confirma:$('s2').value})},null,1);
 if(!r){iniciar();return aviso('sem resposta do relógio',false)}const t=await r.text();$('s1').value=$('s2').value='';if(!r.ok){iniciar();return aviso(t,false)}aviso(t+'; entrando com ela…',true);entrar(sv)}
 async function log(){try{const r=await buscar('/api/log',null,'log');if(!r||!r.ok)return;const p=$('log');p.textContent=await r.text();p.scrollTop=p.scrollHeight}catch(e){}}
-async function reiniciar(){if(confirm('Reiniciar o relógio?')){await buscar('/api/reiniciar',{method:'POST'},null,1);aviso('reiniciando… a página recarrega em 10 s',true);setTimeout(()=>location.reload(),10000)}}
+async function reiniciar(){if(confirm('Reiniciar o relógio?')){const b=alvo;await buscar('/api/reiniciar',{method:'POST'},null,1);espera(b,new Promise(()=>{}));aviso('reiniciando… a página recarrega em 10 s',true);setTimeout(()=>location.reload(),10000)}}
 // 0.6.4: setTimeout encadeado: com o relógio ocupado (handshake, histórico) os pedidos não se acumulam
 function iniciar(){parar();const g=ger;const ciclo=(f,ms,guardar)=>guardar(setTimeout(async()=>{if(g!==ger)return;await f();if(g===ger)ciclo(f,ms,guardar)},ms));
 ciclo(st,3000,t=>tSt=t);ciclo(log,15000,t=>tLog=t)}
