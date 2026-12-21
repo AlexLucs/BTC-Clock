@@ -2,6 +2,9 @@
 
 O **BTC Clock** é um relógio que funciona como painel de criptomoedas: mostra a cotação do BTC em reais ou de outros pares da Binance (até 3 ao mesmo tempo, como ETH/BRL ou BTC/USDT), a variação em 24 h ou no dia e até 3 gráficos de velas, tudo em rodízio. Funciona sozinho, sem computador ligado, e se atualiza pelo GitHub.
 
+<img width="300" height="201" alt="Relógio_pequeno+" src="https://github.com/user-attachments/assets/5711cb88-e260-4f6d-b05a-495eaf86c36c" /><img width="300" height="201" alt="Relógio_pequeno-" src="https://github.com/user-attachments/assets/c80bc483-ab92-4f1e-ac84-c38ba0514fa9" />
+
+
 Existe em duas variantes, com as mesmas funções e a mesma configuração:
 
 | | **Estável** (recomendada) | **Desenvolvimento** |
@@ -54,6 +57,8 @@ Nenhuma das formas exige abrir o aparelho:
 - **Salvar configuração:** grava tudo o que foi mudado.
 - **Restaurar padrão:** volta tudo ao padrão de fábrica, esquece a rede configurada e **gera uma senha nova** (mostrada na página e na tela). Use só se quiser recomeçar do zero.
 - **Aviso de versão nova:** aparece aqui, com o botão **Instalar agora** (veja *Atualizações*).
+
+<img width="811" height="669" alt="image" src="https://github.com/user-attachments/assets/4b834b1a-296a-4008-b8b0-c1a3ad3e9573" />
 
 ### Telas e rodízio
 O relógio alterna entre as telas escolhidas. Somando a Principal e os gráficos, dá para usar **até 3 pares diferentes** da Binance; a página mostra quantos estão em uso.
