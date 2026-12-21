@@ -13,7 +13,7 @@ Existe em duas variantes, com as mesmas funções e a mesma configuração:
 | Recebe | a versão marcada como *latest* no GitHub | a versão mais nova publicada, antes de liberada |
 | Diagnóstico na página | não (menos memória e firmware menor) | sim (memória, conexões, desempenho, log detalhado) |
 | Arquivo | `BTC_Clock_x.y.z.bin` | `BTC_Clock_x.y.z_dev.bin` |
-| Versão mostrada | `0.8.0` | `0.8.0 dev` |
+| Versão mostrada | `X.Y.Z` | `X.Y.Z dev` |
 
 ---
 
