@@ -23,7 +23,7 @@ Existe em duas variantes, com as mesmas funções e a mesma configuração:
 - **Wi-Fi 2,4 GHz** com acesso à internet. Pode ser a rede principal ou a de convidados. Muitos roteadores isolam os aparelhos da rede de convidados, o que impede o acesso à página do relógio. Nesse caso, desligue o isolamento (opção com nomes como *isolamento de clientes* ou *AP isolation*) ou use a **rede principal**.
 - **Computador ou celular** com navegador, conectado à **mesma rede** do relógio, para a configuração.
 - **Nunca coloque o relógio na DMZ nem o exponha diretamente à internet.** A página tem senha, mas é HTTP simples e foi feita só para a rede local.
-- Recomendado: reservar um IP fixo para o relógio no roteador (reserva de DHCP pelo MAC, que aparece na lista de aparelhos do roteador e, na variante Desenvolvimento, no Diagnóstico da página). O relógio também atende por `http://btc-clock.local`; se esse endereço não funcionar na sua rede, acesse pelo IP.
+- Recomendado: reservar um IP fixo para o relógio no roteador (reserva de DHCP pelo MAC, que aparece na lista de aparelhos do roteador e, na variante Desenvolvimento, no Diagnóstico da página).
 
 ## Primeiro uso
 
@@ -37,7 +37,7 @@ Existe em duas variantes, com as mesmas funções e a mesma configuração:
    Senha:
    abcd-efgh-jkmn
    ```
-4. **Abra a página** `http://btc-clock.local` (ou `http://<IP do relógio>`) e entre com **`admin`** (minúsculo) e a senha. O navegador pode guardá-la.
+4. **Abra a página** `http://<IP do relógio>` (o IP que aparece na tela) e entre com **`admin`** (minúsculo) e a senha. O navegador pode guardá-la.
 5. Ajuste o que quiser (veja abaixo) e toque em **Salvar configuração**.
 
 Quando o Wi-Fi conecta, a tela mostra *Buscando a cotação…* e, em poucos segundos, a primeira tela com dados.

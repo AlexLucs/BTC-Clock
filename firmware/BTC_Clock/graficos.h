@@ -39,7 +39,6 @@ static inline void ordenarGraficos(const uint8_t* per, uint8_t n, const uint32_t
   }
 }
 
-static inline uint8_t contarBits(uint8_t m) { uint8_t c = 0; while (m) { c += m & 1; m >>= 1; } return c; }
 
 // Início do dia local (s, UTC) que contém t; fusoS = deslocamento do fuso (Brasília: -3 h = -10800).
 static inline uint32_t meiaNoiteLocal(uint32_t t, int32_t fusoS) {

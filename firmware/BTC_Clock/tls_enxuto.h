@@ -4,7 +4,7 @@
 // Medido em 24/11/2026 (ferramentas/medir_binance.py): os quatro servidores (data-api e
 // data-stream.binance.vision, api.binance.com e stream.binance.com) têm certificado RSA e negociam
 // ECDHE-RSA-AES128-GCM-SHA256; o stream.binance.com só aceita AES-GCM. Então este cliente oferece só
-// essa cifra, TLS 1.2, curvas P-256 e X25519 e SHA-256. Ficam de fora AES-CBC/CCM, DES, ChaCha20,
+// essa cifra, TLS 1.2, curva P-256 e SHA-256. Ficam de fora AES-CBC/CCM, DES, ChaCha20,
 // ECDSA, SHA-384/512, as curvas P-384/P-521 e o validador X.509 completo (~30 KB de flash).
 //
 // Como no WiFiClientSecure com setInsecure(), o certificado NÃO é verificado (dado público); só a

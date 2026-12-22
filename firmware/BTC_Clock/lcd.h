@@ -1,10 +1,10 @@
 // lcd.h — driver mínimo da tela ST7789 240x240 do relógio (0.7.8, no lugar da TFT_eSPI, ~6 KB a menos)
 //
-// Hardware (context.md): HSPI a 40 MHz, SCLK GPIO14, MOSI GPIO13, CS GPIO15, DC GPIO0, RST GPIO2, SPI modo 3.
+// Hardware: HSPI a 40 MHz, SCLK GPIO14, MOSI GPIO13, CS GPIO15, DC GPIO0, RST GPIO2, SPI modo 3.
 // Só o que o firmware usa: inicialização pela tabela do original, janela, linhas RGB565 (na ordem nativa
 // do tela.cpp: os bytes são trocados ao encher o FIFO), retângulos de uma cor.
 //
-// Regra (Decisão 94): SPI.begin() + beginTransaction(modo 3) ANTES do pulso de reset. Senão, ao ligar na
+// Regra (medido no aparelho): SPI.begin() + beginTransaction(modo 3) ANTES do pulso de reset. Senão, ao ligar na
 // tomada (CPOL ainda em 0), uma borda a mais desloca todos os comandos e a tela fica preta.
 #pragma once
 #include <Arduino.h>
@@ -84,7 +84,7 @@ static void iniciar(const uint8_t* tabela) {
   pinMode(PINO_CS, OUTPUT); digitalWrite(PINO_CS, HIGH);
   pinMode(PINO_DC, OUTPUT); digitalWrite(PINO_DC, HIGH);
   pinMode(PINO_RST, OUTPUT); digitalWrite(PINO_RST, HIGH);
-  SPI.begin();                             // Decisão 94: modo 3 antes do reset
+  SPI.begin();                             // modo 3 antes do reset
   SPI.beginTransaction(SPISettings(40000000, MSBFIRST, SPI_MODE3));
   SPI1U &= ~(SPIUMISO | SPIUDUPLEX);       // só envio: nada de leitura em paralelo
   delay(5);

@@ -96,6 +96,18 @@ int main(int argc, char** argv) {
   confere(histPrimarioFalhouMs == 0 && precisaHistorico, "histórico volta ao preferido e busca já");
   escolherServidores(1, 0, false);
   confere(true, "escolher de novo sem espera: nada muda");
+  puts("-- 0.8.8: fechamento pedido não vai ao log; as quedas são contadas por causa; troca de servidor uma vez só");
+  rodar(5000); LOG.clear(); uint32_t antes[4]; memcpy(antes, wsQuedasPor, sizeof antes);
+  quedaWs("verificar", QuedaWs::PEDIDA);
+  confere(LOG.empty() && wsQuedasPor[1] == antes[1] + 1, "pedida: contada e sem linha no log");
+  rodar(5000); quedaWs("sonda sem resposta", QuedaWs::SONDA);
+  confere(logTem("caiu após") && wsQuedasPor[2] == antes[2] + 1 && wsFora, "sonda: contada à parte e no log");
+  uint32_t soma = 0; for (uint32_t q4 : wsQuedasPor) soma += q4;
+  confere(soma == wsQuedas, "a soma das causas é o total");
+  for (bool& u : up) u = false;
+  wsTrocaNoLog = false; LOG.clear(); rodar(20UL * 60000);
+  int nTrocas = 0; for (auto& l : LOG) if (l.find("passando a") != std::string::npos) nTrocas++;
+  confere(nTrocas == 1, "todos fora por 20 min: a troca aparece uma vez");
   printf("\n%s (%d falha(s))\n", falhas ? "FALHOU" : "TUDO OK", falhas);
   return falhas != 0;
 }

@@ -35,7 +35,7 @@ jobs:
   release:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5.0.1
 
       - name: Versão e notas
         id: v
@@ -64,7 +64,7 @@ jobs:
         run: bash build/testes.sh "$RUNNER_TEMP/testes"
 
       - name: Cache do ambiente de compilação
-        uses: actions/cache@v4
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae  # v5.0.5
         with:
           path: ~/amb
           key: amb-cli1.1.1-esp8266-3.1.2-v3
@@ -123,4 +123,4 @@ jobs:
             --title "BTC Clock $VER" --notes "$NOTAS"
           gh release delete teste --yes --cleanup-tag 2>/dev/null || true
           gh release create teste $ARQS --prerelease --target "$GITHUB_SHA" \
-            --title "Canal de teste: BTC Clock $VER" --notes "Cópia de $GITHUB_REF_NAME para o canal de teste."
+            --title "Canal de teste: BTC Clock $VER" --notes "Cópia da v$VER para o canal de teste."

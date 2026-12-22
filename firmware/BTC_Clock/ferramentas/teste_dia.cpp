@@ -95,8 +95,7 @@ int main() {
   CONFERE(aberturaDia == 301234 && aberturaOrigem == AB_STREAM && !aberturaEsperaStream && !precisaAbertura);
   cotacao(305000, M29 + 1);
   CONFERE(aberturaDia == 301234);                      // a abertura não muda mais
-  int nLog = 0; for (auto& l : logs) if (strstr(l.c_str(), "abertura do dia 29/11 (BTC/BRL): R$ 301.234")) nLog++;
-  CONFERE(nLog == 1);
+  CONFERE(logs.empty());                               // 0.8.8: a virada de rotina não vai ao log
 
   // 3) relógio do relógio adiantado: virou aqui, mas a cotação ainda é de 23:59:59 na Binance
   zerar(); paredeAgora = M29 - 2; conferirDia(); precisaAbertura = false;

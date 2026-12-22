@@ -133,7 +133,10 @@ bool TlsEnxuto::connect(const IPAddress& ip, uint16_t porta, const char* sni) {
   stop();
   erroFinal = 0;
   nCab = 0; restaReg = 0; regUltimo = regMaior = 0;
-  if (!tcp.connect(ip, porta)) { erroFinal = TLS_ERR_TCP; return false; }
+  tcp.setTimeout(4000);                    // 0.8.8: só para abrir (o padrão do core, 5 s, parava o loop por mais tempo)
+  bool abriu = tcp.connect(ip, porta);
+  tcp.setTimeout(5000);
+  if (!abriu) { erroFinal = TLS_ERR_TCP; return false; }
   // Ordem pensada para o heap: o validador X.509, liberado logo depois do handshake, vem por último;
   // assim o espaço dele volta junto ao livre do fim, sem deixar buraco entre os blocos da conexão.
   sc = (br_ssl_client_context*)g_sc;

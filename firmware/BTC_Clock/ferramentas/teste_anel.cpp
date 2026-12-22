@@ -47,6 +47,10 @@ int main() {
   CONFERE(conteudo(c) == std::string("0123456789abcde\n"), "linha grande cortada");
   c.acrescentar("x\ny", 3);
   CONFERE(conteudo(c).find("x y\n") != std::string::npos, "quebra de linha interna vira espaço");
+  // 0.8.8: o corte no meio de um acento (ou do "…") tira o caractere inteiro
+  CONFERE(inteiroUtf8("ação", 6) == 6 && inteiroUtf8("ação", 2) == 1 && inteiroUtf8("ação", 3) == 3, "corte em acento");
+  CONFERE(inteiroUtf8("a…", 2) == 1 && inteiroUtf8("a…", 3) == 1 && inteiroUtf8("a…", 4) == 4, "corte em 3 bytes");
+  CONFERE(inteiroUtf8("", 0) == 0 && inteiroUtf8("abc", 3) == 3, "sem acento");
   printf(falhas ? "%d falha(s)\n" : "todos os testes passaram\n", falhas);
   return falhas != 0;
 }
