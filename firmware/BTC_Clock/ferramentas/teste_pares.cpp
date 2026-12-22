@@ -65,19 +65,6 @@ static void testesUnitarios() {
   CONFERE(parDaMensagem("{\"s\":\"ETHBRLX\"}", sims, 3) == -1);
   CONFERE(parDaMensagem("{\"e\":\"24hrMiniTicker\"}", sims, 1) == 0);
   CONFERE(parDaMensagem("{\"e\":\"24hrMiniTicker\"}", sims, 3) == -1);
-
-  // atribuição: Principal (0) + 8 períodos (1..8); limite de 3 pares diferentes nas telas em uso
-  char t[MAX_PARES][TAM_SIMBOLO] = {"BTCBRL", "", ""};
-  uint8_t idx[9] = {0};
-  bool usada[9] = {true, false, false, false, false, false, true, false, false};   // Principal + 1 dia
-  usada[3] = true; usada[4] = true;                                                    // + 4 h e 6 h
-  CONFERE(atribuirPar(t, idx, usada, 9, 6, "XRPBRL") && idx[6] == 1 && !strcmp(t[1], "XRPBRL"));
-  CONFERE(atribuirPar(t, idx, usada, 9, 3, "ETHBRL") && idx[3] == 2);
-  CONFERE(!atribuirPar(t, idx, usada, 9, 4, "BTCUSDT"));                              // 4º par: recusado
-  CONFERE(atribuirPar(t, idx, usada, 9, 4, "ETHBRL") && idx[4] == 2);                // igual: reaproveita
-  CONFERE(atribuirPar(t, idx, usada, 9, 6, "BTCUSDT") && idx[6] == 1);               // XRP saiu: posição livre
-  usada[3] = usada[4] = false;                                                         // ETH fora de uso
-  CONFERE(atribuirPar(t, idx, usada, 9, 0, "SOLBRL") && idx[0] != 1);
 }
 
 static void telas() {

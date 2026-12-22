@@ -48,6 +48,7 @@ class WiFiClient {
     fcntl(fd, F_SETFL, O_NONBLOCK);
     return true;
   }
+  void setTimeout(unsigned long) {}
   int available() { if (fd < 0) return 0; int n = 0; ioctl(fd, FIONREAD, &n); return n; }
   bool aberta() {
     if (fd < 0) return false;

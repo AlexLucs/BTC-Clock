@@ -48,6 +48,7 @@ for n in teste_anel teste_config teste_dns teste_estat teste_graficos teste_log 
   esac
 done
 for n in teste_dia teste_lote teste_pares teste_sistema teste_telas; do rodar $n ../tela.cpp; done
+rodar teste_texto_longo -g -fsanitize=address ../tela.cpp
 SSL_PC=(-DTESTE_PC "-I$BEARSSL/inc" ../atualizacao.cpp "$BEARSSL/build/libbearssl.a")
 rodar teste_instalacao "${SSL_PC[@]}"
 rodar teste_verificacao "${SSL_PC[@]}"

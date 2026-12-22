@@ -1,4 +1,4 @@
-// Configuração salva do BTC Clock (fase 4), no setor da EEPROM do firmware original.
+// Configuração salva do BTC Clock, no setor da EEPROM do firmware original.
 //
 // O setor tem 4 KB (0x3FB000). O original usa só os primeiros 512 B (EEPROM.begin(512)):
 // o BTC Clock não toca neles, a não ser para regravá-los idênticos quando precisa apagar o setor.
@@ -68,7 +68,7 @@ struct ConfigDados {
 #define CFG_OP_INTERCALAR  2      // 0.6.5: Principal entre os gráficos (P, G1, P, G2...)
 #define CFG_OP_SEM_VERIFICAR 4    // 0.7.2: verificação de atualização DESLIGADA (0 = ligada, o padrão)
 #define CFG_OP_ATU_AUTO    8      // 0.7.2: atualização automática (versão nova instalada entre 02:00 e 05:00)
-#define CFG_OP_CANAL_TESTE 16     // 0.7.2: canal de teste (release "teste") em vez do estável
+#define CFG_OP_CANAL_TESTE 16     // 0.7.2: sem efeito desde a 0.8.0 (o canal é a variante); reservado: já pode estar gravado
 
 struct Config {
   uint32_t magia;

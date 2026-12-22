@@ -99,24 +99,3 @@ static inline int8_t parDaMensagem(const char* msg, const char sims[][TAM_SIMBOL
   }
   return -1;
 }
-
-// Atribuição dos pares às telas. Cada tela (0 = Principal, 1 + posição em PERIODOS = gráfico daquele
-// período) aponta para uma das MAX_PARES posições da tabela. Só a Principal e os períodos marcados
-// contam; um período desmarcado volta ao par da Principal.
-// Troca o par de uma tela por "sim": reaproveita a posição de um igual ou usa uma livre (sem uso pelas
-// outras telas em uso). false = já há MAX_PARES pares diferentes nas outras telas.
-// sims: tabela (posição vazia = livre); idx: índice de cada tela; usada: telas que contam.
-static inline bool atribuirPar(char sims[][TAM_SIMBOLO], uint8_t* idx, const bool* usada, uint8_t nTelas,
-                               uint8_t tela, const char* sim) {
-  bool emUso[MAX_PARES] = {false, false, false};
-  for (uint8_t t = 0; t < nTelas; t++) if (t != tela && usada[t] && idx[t] < MAX_PARES) emUso[idx[t]] = true;
-  for (uint8_t i = 0; i < MAX_PARES; i++)
-    if (sims[i][0] && !strcmp(sims[i], sim)) { idx[tela] = i; return true; }
-  for (uint8_t i = 0; i < MAX_PARES; i++)
-    if (!emUso[i]) {
-      strncpy(sims[i], sim, TAM_SIMBOLO - 1); sims[i][TAM_SIMBOLO - 1] = 0;
-      idx[tela] = i;
-      return true;
-    }
-  return false;
-}

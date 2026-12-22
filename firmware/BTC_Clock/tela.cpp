@@ -330,21 +330,13 @@ static void desenharRegiao(Saida& s, int y0, int y1) {
       }
       if (y < k.y || y >= k.y + k.h) continue;
       const Cor& kc = paleta[k.ci];
-      const int cr = kc.r >> 3, cg = kc.g >> 2, cb = kc.b >> 3;
       Leitor& L = cena[i];
       if (L.prox < y) { pularPixels(L, (uint32_t)(y - L.prox) * k.w); L.prox = y; }  // glifo começa acima da região
       for (int xx = 0; xx < k.w; xx++) {
         if (!L.resta) lerSequencia(L);
         L.resta--;
         uint8_t a = L.a;
-        int x = k.x + xx;
-        if (a == 0 || x < 0 || x >= W) continue;
-        uint16_t d = linha565[x];
-        int r = d >> 11, g = (d >> 5) & 63, b = d & 31;
-        r += (cr - r) * a / 15;
-        g += (cg - g) * a / 15;
-        b += (cb - b) * a / 15;
-        linha565[x] = (uint16_t)((r << 11) | (g << 5) | b);
+        if (a) misturar(k.x + xx, a, kc);
       }
       L.prox = y + 1;
     }
@@ -795,8 +787,8 @@ static void limparCena() {
 // Texto pela linha de base (não pela tinta: a linha não sobe/desce com "g", "p", "Á"...),
 // centralizado ou à direita pelo avanço; cortado com "..." se passar de larguraMax.
 static void textoLinha(const Face* f, const char* s, float x, float baseY, Cor cor, int alinha, float larguraMax) {
-  char b[80];
-  strncpy(b, s, sizeof b - 1); b[sizeof b - 1] = 0;
+  char b[80 + 3];                          // 0.8.8: +3 para o "..." (um texto de 78 bytes ou mais passava do fim)
+  strncpy(b, s, 79); b[79] = 0;
   if (larguraTexto(f, b) > larguraMax) {
     size_t n = strlen(b);
     while (n > 0) {

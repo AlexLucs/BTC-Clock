@@ -72,7 +72,6 @@ fim:
   free(orig);
   return r;
 }
-static CfgResultado apagarPreservando(const FlashOps& f) { return cfgApagarPreservando(f); }
 
 CfgResultado cfgSalvar(const FlashOps& f, Config& c, uint32_t seqAtual, int8_t& slot, bool& apagou,
                        bool forcarApagar) {
@@ -91,7 +90,7 @@ CfgResultado cfgSalvar(const FlashOps& f, Config& c, uint32_t seqAtual, int8_t& 
     if (livre(tmp)) livreEm = i;
   }
   if (livreEm < 0) {                       // todas usadas: apaga (preservando o original) e recomeça
-    CfgResultado r = apagarPreservando(f);
+    CfgResultado r = cfgApagarPreservando(f);
     if (r != CFG_OK) return r;
     apagou = true;
     livreEm = 0;
@@ -107,7 +106,7 @@ CfgResultado cfgApagarTudo(const FlashOps& f) {
   Config& tmp = *t.c;
   for (int i = 0; i < CFG_SLOTS; i++) {   // já está tudo apagado? então não mexe na flash
     if (!f.ler(endSlot(i), (uint32_t*)&tmp, sizeof tmp)) return CFG_ERRO_LER;
-    if (!livre(tmp)) return apagarPreservando(f);
+    if (!livre(tmp)) return cfgApagarPreservando(f);
   }
   return CFG_OK;
 }

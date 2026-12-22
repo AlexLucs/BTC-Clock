@@ -1,115 +1,17 @@
 // BTC Clock — firmware próprio do Smart Weather Clock (SD / SD Pro)
-// Fase 4: configuração salva (telas, período, brilho, modo, senha, Wi-Fi, proteção de tela).
-// Fase 3: telas Principal (igual ao btc_tela.py) e Gráfico (velas), em rodízio.
-// Cotação só por conexão contínua (WebSocket combinado da Binance: um miniTicker por par), como no
-// BTC Status; por REST, só o histórico das velas, a abertura do dia e a cotação inicial.
-// Tabela de inicialização da tela do firmware original.
-// 0.7.2: verificação de versão nova pelo GitHub (manifesto assinado, RSA-2048; ver atualizacao.h), uma vez
-// por semana (0.8.3; antes a cada 24 h) na passada da proteção de tela ("Procurando atualizações" piscando) ou num momento sorteado
-// com a proteção desligada, e pelo botão "Verificar agora"; aviso no topo da página; canal estável ou de
-// teste. Passada da proteção com 10 s fixos. Modo seguro: 3 travamentos seguidos antes de 60 s → a próxima
-// partida sobe só com Wi-Fi, a página mínima e a /update. A instalação pelo GitHub entra na 0.7.4.
-// 0.7.3: sonda após 15 s sem confirmação (pings não contam), queda se ela não responder em 10 s ou sem
-// nenhum quadro por 25 s; textos de ajuda da página em uma linha.
-// 0.7.4: instalação pelo GitHub ("Instalar agora" na página): reinicia em modo atualização (só tela, Wi-Fi e
-// TLS), confere de novo o manifesto assinado, baixa o .bin em pedaços de 2 KB por Range (cabem no buffer
-// TLS de 4 KB), confere o SHA-256 do que chegou e o da flash relida, e só então libera a cópia pelo eboot.
-// Qualquer falha antes disso: reinício no firmware atual, intacto. Resultado na memória RTC.
-// 0.7.5: atualização automática (opção): versão nova detectada é instalada entre 02:00 e 05:00, no máximo
-// uma tentativa automática por dia. Resposta da página que passa de 2 s (navegador que não lê) é cortada:
-// até a 0.7.4 cada parte esperava até 5 s, e um GET /api/log parou o loop 21 s (01/12 19:21).
-// 0.7.8: página: escolha de telas não volta mais por um status antigo (seq + pendente); gráficos comparados como
-//  conjunto. Tamanho (−25 KB): faces intermediárias do preço e da variação derivadas da maior (tela.cpp reduz
-//  por média de área), driver próprio da tela (lcd.h, sem TFT_eSPI), TLS só com P-256, statusHttp no lugar do
-//  sscanf, sem Serial.
-// 0.7.9: variante sem o Diagnóstico (estatísticas, medições, seções do status e da página), log só de eventos
-//  (anel de 384 B), heap com os padrões do core. Credenciais de reserva do Wi-Fi lidas na hora (−196 B de RAM).
-// 0.8.2: "Última instalação" também para o firmware gravado pela página (/update); só no Desenvolvimento.
-// 0.8.3: verificação de atualizações uma vez por semana; hora da última verificação e versão publicada
-//  encontrada guardadas na configuração salva (antiga reserva), para valerem depois de faltar energia.
-// 0.8.4: só a página: lista dos pares da Binance numa janela (buscada pelo navegador) no lugar do link; resposta
-//  visual ao toque, botões bloqueados até o relógio responder e comando repetido ignorado.
-// 0.8.7: o resultado da troca de rede aparece no topo da página; salvar sem mudança vai ao log.
-// 0.8.6: revisão geral. Rotas que mudam algo só por POST (o navegador não manda Sec-Fetch-Site em http://: os GET
-//  aceitavam pedidos de outros sites); página não abre dentro de outra. Vigia e histórico sem o estouro de
-//  24,8 dias. OTA que falha na escrita não trava a seguinte. Salvar sem mudança não grava a flash. Página: aviso
-//  de relógio sem contato, janelas fecham com Esc ou clique fora.
-// 0.8.5: só as páginas: com uma janela aberta a página de baixo não rola; borda inteira na opção marcada;
-//  "Update" da /update bloqueado durante a conferência e o envio.
-// 0.8.1: página: lista de pares do menu editável e recentes (localStorage do navegador), link para os pares da
-// Binance; a Estável não mostra a variante nem a última instalação.
-// 0.8.0: variantes e canais unificados: Estável (-DESTAVEL=1, release "latest", manifest.txt, BTC_Clock_x.bin) e
-//  Desenvolvimento (release "teste", manifest_dev.txt, BTC_Clock_x_dev.bin); sem seletor de canal; só o
-//  Desenvolvimento oferece a passagem à Estável. Página: o status não sobrescreve mais controles com mudança
-//  pendente (comando na fila, envio adiado ou clique depois do pedido).
-// 0.7.7: Principal com até 3 pares e gráficos livres (período + par, até 3), rodízio agrupado por par;
-// cotação inicial pelo REST; sonda que se ajusta (20 a 60 s); preço com no mínimo 2 casas; abertura do dia
-// por par; constantes da RAM para a flash.
-// 0.7.6: sonda após 20 s sem confirmação e queda após 30 s de silêncio; DNS escolhido numa lista (Quad9,
-// Cloudflare, Google, OpenDNS, AdGuard, NextDNS, DHCP da rede ou outro); a reserva é o DNS do DHCP da rede,
-// zerado ao cair ou trocar de rede; motivo da partida após instalar pelo GitHub; até 3 pares da Binance
-// (um por tela); fontes em nibbles (-10 KB) e página minificada.
-// 0.7.1: senha da tela de acesso em fonte grande (PS28, embaixo de "Senha:"); senha na tela por 1 min.
-// 0.7.0: tela de acesso "Acesse <IP> / Usuário: admin / Senha: ..." por 3 min; o mesmo firmware não é
-// gravado de novo (página: versão escrita no arquivo; firmware: arquivo idêntico ao atual).
-// 0.6.9: senha na tela por 1 min quando a partida anterior foi desligada da tomada antes de 10 s
-// (registro de partidas no setor da configuração); nenhuma senha escrita no firmware; senha gerada só
-// vale se for salva; "Restaurar padrão" e troca de Wi-Fi informam falha ao salvar; "Restaurar padrão" e
-// "Esquecer" esperam o teste de rede; apagar o setor sem alocação depois de apagar; pedidos de outros
-// sites recusados (403), com OTA própria no lugar da ESP8266HTTPUpdateServer; voltas acima de 3 s no
-// log com a rota da página; "Salvar" pela página registra o IP.
-// 0.6.8: o lote termina quando um passo não tem nada a buscar (período tirado antes de ser buscado ou
-// um novo que só copia de outro); antes ficava preso e o WebSocket não abria.
-// 0.6.6: o lote do histórico anda um passo por volta do loop (um gráfico ou a abertura do dia, com a
-// conexão aberta entre eles) e o WebSocket abre na volta seguinte: sem ~6 s seguidos de loop parado;
-// "maior silêncio" não conta as reconexões pedidas pelo firmware; tela do gráfico sem MÁX/MÍN e com o
-// período em 16 px ("6 H · 15 MIN"); página com os períodos em botões e a prévia da sequência.
-// 0.6.5: até 3 gráficos em rodízio (sempre do menor período para o maior), com a Principal entre eles
-// ou não; vela em curso pelo preço do miniTicker (o stream não assina mais velas: ~35–40% menos
-// mensagens); histórico dos gráficos num lote só (um pedido por intervalo da Binance); variação no dia
-// (desde 00:00 de Brasília) na Principal, como opção; Diagnóstico com P50 e hora da fragmentação
-// máxima, a volta do loop mais longa com hora e contexto, o último lote do histórico e a abertura do dia.
-// 0.6.3: servidor preferido que falhou volta de verdade a cada 30 min (a conexão estável na reserva é
-// fechada para testá-lo; se ele falhar, volta na hora à reserva) e pode ser escolhido de novo na página
-// para voltar já; os menus de servidores mostram o que está em uso e quando o preferido é tentado.
-// 0.5.2: DNS próprio (dns_simples.cpp): 9.9.9.9 (Quad9) com prazo curto, o DNS do roteador se ele
-// falhar e o último IP que funcionou como reserva; 9.9.9.9 também é o 1º DNS do sistema (NTP).
-// Diagnóstico revisto: unidades no valor (KB, B, ms/s), ordem agora/último · P50 · extremos, linhas
-// redundantes juntas, handshake separado por WebSocket e histórico, seção DNS, NTP com a última hora.
-// 0.5.1: histórico pelo api.binance.com (servidor no Brasil) com o data-api.binance.vision de reserva,
-// voltando ao api.binance.com 30 min depois de uma falha; com o Gráfico desligado não há histórico nem
-// velas no stream; na partida o WebSocket espera o NTP (até 15 s) para o histórico vir antes; pilha da
-// BearSSL reservada na partida (menos fragmentação); volta do loop com P99,9.
-// 0.5.0: cliente TLS próprio e enxuto (tls_enxuto.cpp: só ECDHE-RSA-AES128-GCM-SHA256, o que os
-// quatro servidores da Binance usam; medido com ferramentas/medir_binance.py); buffer de recepção
-// começa em 4 KB (+325 B da BearSSL) e o histórico vem em páginas de 16 velas; quando um registro
-// não cabe, o log diz o tamanho exato e o IP, e o buffer sobe direto para o nível em que ele cabe.
-// 0.4.8: histórico volta a começar pelo data-api.binance.vision; brilho limitado a 50% com a CPU a
-// 160 MHz; depois do logo, a primeira tela só aparece quando já tem dados (sem a tela "aguardando");
-// buffer TLS de 16 KB só com heap para isso; loop com P99.
-// 0.4.7: Diagnóstico com P50/P95 e extremos (estat.h): tensão de alimentação do chip, volta do loop,
-// desenho, handshake, heap livre e sinal; maior silêncio da Binance; histórico troca de endereço na
-// hora quando um falha (sem esperar 30 s) e o erro mostra o código TLS.
-// 0.4.6: senha aleatória por aparelho (página, OTA e rede BTC-Clock), mostrada na página ao ser
-// gerada e na tela do relógio quando é preciso entrar em emergência; CPU 80/160 MHz na configuração
-// (o core forçava 80 MHz a cada volta do loop) e frequência medida; histórico tenta de novo na hora
-// quando o buffer TLS precisa subir (e não sobe dois níveis de uma vez).
-// 0.4.5: WebSocket começa por data-stream.binance.vision e o histórico por api.binance.com (cada um
-// com o outro endereço de reserva); DNS com 2 tentativas; teste de 160 MHz pela página (até reiniciar);
-// Serial só de envio (sem o buffer de recepção no heap).
-// 0.4.3: tela "em configuração" com alguém na rede BTC-Clock; senha padrão da página = da rede;
-// histórico em páginas de 20 velas; buffer TLS 6→8→16 KB por endereço; log em anel de 1,5 KB;
-// buffers da configuração só durante o uso; paleta na cena; sem a fonte GLCD; lwIP lm2n.
-// 0.4.2: telas de partida e sem Wi-Fi (rede BTC-Clock), vigia de 30 min, página reorganizada.
-// 0.4.1: só WebSocket para a cotação (2 servidores, troca sozinho após 3 falhas); histórico com
-// endereço reserva; buffer TLS de 16 KB só por endereço e só quando funciona; sem telas de teste
-// nem escolha da inicialização (sempre a do original); /update pede confirmação.
-// 0.4.0: ~20 velas por período (3 h e 6 h com velas de 5 min agrupadas em 10 e 20 min).
-// 0.3.1: menos flash e memória (textos na flash com PSTR, página em gzip, sem printf/strtod
-// de ponto flutuante, buffers grandes fora da pilha), períodos 3 h/6 h/1 dia/5 dias,
-// histórico que falha tenta de novo sozinho, telas ligadas/desligadas por caixa de marcação.
+// O que ele faz hoje (o que mudou em cada versão está no HISTORICO.md, na raiz do repositório):
+//  - Telas Principal (preço de até 3 pares) e Gráficos (até 3, de velas), em rodízio, com proteção de tela.
+//  - Cotação por uma conexão contínua (WebSocket combinado da Binance: um miniTicker por par). Por REST, só o
+//    histórico das velas, a abertura do dia e a cotação inicial. Uma conexão TLS por vez.
+//  - Página de configuração e diagnóstico na rede local, com senha; configuração salva na flash.
+//  - Atualização pelo GitHub com manifesto assinado (RSA-2048; atualizacao.h), ou pela página (/update).
+//  - Modo seguro: 3 travamentos seguidos antes de 60 s; a partida seguinte sobe só com Wi-Fi e a página mínima.
+//  - Duas variantes: Estável (-DESTAVEL=1) e Desenvolvimento (com o Diagnóstico e o log detalhado).
 //
-// Regras do projeto (context.md, Decisão 17):
+// Log: registrar vai nas duas variantes; registrarD, só no Desenvolvimento. Só fatos que ajudam a entender um
+// problema ou confirmam um pedido: uma linha curta, "assunto: o que houve"; numa falha longa, a primeira e a volta.
+//
+// Regras do projeto:
 //  - LittleFS não é montado (os recursos do original ficam intactos para a volta).
 //  - Na flash, só a OTA e a configuração (config.h): no setor da EEPROM do original, depois
 //    dos 512 B dele, só ao "Salvar" (senha e Wi-Fi: ao trocar). Os 512 B do original nunca
@@ -117,7 +19,7 @@
 //    Config do Wi-Fi do SDK nunca é gravada (persistent false).
 //  - Rede de emergência sempre com WPA2. Interface web sempre com senha.
 //
-// Compilação: core esp8266 3.1.2 (0.7.8: sem TFT_eSPI; o compilar.sh ainda a baixa, sem usar). FQBN:
+// Compilação: core esp8266 3.1.2 (sem TFT_eSPI). FQBN:
 //  esp8266:esp8266:generic:eesz=4M3M,FlashMode=dio,FlashFreq=40,
 //  sdk=nonosdk_190703,xtal=80,ip=lm2n,exception=disabled,ssl=all
 //  (ip=lm2n desde a 0.4.3: lwIP sem encaminhamento/NAT/fragmentação, ~10 KB a menos de flash;
@@ -160,10 +62,10 @@ size_t umm_get_oom_count(void);            // pedidos de memória recusados
 }
 
 // ---------------------------------------------------------------------------
-// Configuração fixa (a página de configuração entra na fase 4)
+// Valores fixos (o que o usuário muda fica na configuração salva)
 // ---------------------------------------------------------------------------
 #define FW_NOME   "BTC Clock"
-#define FW_VERSAO "0.8.7"
+#define FW_VERSAO "0.8.8"
 // Variantes (0.7.9; 0.8.0: nomes e canais unificados). Variante = canal de atualização:
 //  - Estável (-DESTAVEL=1, build/compilar.sh ... estavel): sem o Diagnóstico, log só de eventos, estatísticas vazias
 //    (estat.h), página sem as partes de diagnóstico (pagina.h). Atualiza pela release "latest" (manifest.txt).
@@ -286,8 +188,6 @@ static const ServidorWs SERVIDORES_WS[] = {{"data-stream.binance.vision", 443}, 
 #define EEPROM_WIFI_OFS 240          // SSID 240–271, senha 272–335
 #define RTC_OFS         64           // blocos de 4 B; os primeiros 128 B são da OTA
 #define RTC_MAGICO      0x53445042UL // "SDPB"
-#define TAM_V118        489504UL     // SDP_V1.1.8_fixwifi.bin (volta ao original)
-#define TAM_FASE0       448128UL     // SDP_Btc_fase0.bin: ponte de volta validada
 // OTA: firmware atual + novo, cada um arredondado a setores de 4 KB, cabem em 1 MB.
 
 // Tabela de inicialização da tela do firmware original: SDP_V1.1.8_fixwifi.bin
@@ -360,7 +260,7 @@ static uint32_t semWifiDesdeMs = 0;        // desconectado desde (0 = conectado)
 #define WIFI_REPETIR_MS     60000UL        // com a rede de configuração ligada: nova tentativa a cada 1 min
 static char     redeTentada[33] = "";      // a última rede tentada (para a tela; 0.7.9: cópia, não ponteiro)
 // 0.7.9: as credenciais do SDK e da EEPROM do original não ficam mais na RAM (196 B): lidas na hora (credencial())
-static char     ssidCfg[33] = "", passCfg[65] = "";   // rede configurada pela web (fase 4)
+static char     ssidCfg[33] = "", passCfg[65] = "";   // rede configurada pela web
 static char     senhaWeb[33];                          // senha da web, da OTA e da rede BTC-Clock
 static bool     senhaNaoVista = false;                 // gerada sem ninguém ver: tela mostra até o 1º login
 static uint32_t senhaTelaDesdeMs = 0;
@@ -403,10 +303,10 @@ static uint8_t  protS = 10;               // 0.7.2: fixo (Leon); o campo da conf
 #define FAIXA_Y1 139
 static bool     protVerif = false;        // esta passada faz a verificação
 static int8_t   protPiscaVisivel = -1;    // último estado desenhado da faixa (-1 = nenhum)
-static uint32_t protProximaMs = 0, protPassoMs = 0, protInicioMs = 0, protVezes = 0;
+static uint32_t protProximaMs = 0, protPassoMs = 0, protInicioMs = 0;
 static int16_t  protPasso = -1;           // -1 = parada
 
-// 0.7.2: atualização pelo GitHub (verificação; a instalação entra na 0.7.4)
+// 0.7.2: atualização pelo GitHub (verificação)
 static const char GH_HOST[] = "github.com";
 // 0.8.0: variante = canal. Estável: releases/latest/download/manifest.txt; Desenvolvimento:
 // releases/download/teste/manifest_dev.txt. O relógio lê o da variante que vai instalar (a própria, ou a
@@ -429,7 +329,6 @@ static bool     atuTesteCfg = false;       // 0.8.0: opção antiga de canal: gu
 static bool     atuPendente = false, atuManual = false, atuVerificando = false;
 static AtuEstado atuEstado = AT_NUNCA;
 static uint32_t atuUltimaT = 0;            // última verificação que respondeu (s, relógio de parede; na RTC)
-static uint32_t atuTentT = 0;              // última tentativa (s)
 static uint32_t atuFalhaMs = 0, atuFeitaMs = 0, atuSorteioMs = 0, atuDurMs = 0, atuVezes = 0, atuFalhas = 0;
 static Manifesto atuM;                     // versão encontrada (válida quando atuEstado == AT_NOVA)
 static char     atuErro[80] = "";
@@ -445,7 +344,7 @@ static uint32_t travasSeguidas = 0;
 #define TRAVA_ZERA_MS 60000UL
 static uint32_t quedasWifi = 0;
 static uint32_t ultimaTentativaWifi = 0;
-static WiFiEventHandler hConectou, hCaiu, hIp;
+static WiFiEventHandler hCaiu, hIp;
 
 // 0.5.8: tempo passado desde um instante marcado como "millis() | 1" (o "| 1" só garante que 0 fique
 // livre para "nunca"). Com millis() par, a marca fica 1 ms NO FUTURO; logo depois, millis() - marca dá
@@ -470,7 +369,7 @@ static uint32_t blocoMin = UINT32_MAX;     // maior bloco livre: o menor visto (
 // 0.6.4: hora do heap mínimo e do menor bloco, e o que aconteceu na volta do loop em que foram vistos.
 // Hora guardada como s desde 1970 (0 = sem NTP ainda) mais a marca millis() | 1, para dar a hora
 // certa depois que o NTP chegar. Mínimos novos abaixo de MEM_LIMITE_LOG vão ao log (a cada 512 B a menos).
-enum : uint8_t { MV_WEB = 1, MV_HIST = 2, MV_WS = 4, MV_TELA = 8 };
+enum : uint8_t { MV_WEB = 1, MV_HIST = 2, MV_WS = 4, MV_TELA = 8, MV_ATU = 16 };
 static uint8_t  memVolta = 0;              // o que esta volta do loop fez (página, histórico, conexão do WS)
 #define MEM_LIMITE_LOG 8192
 static uint32_t heapMinVisto = UINT32_MAX, heapMinT = 0, heapMinMs = 0, heapLogAbaixo = MEM_LIMITE_LOG;
@@ -506,6 +405,7 @@ static uint8_t  hostHist = 0;            // HOSTS_HIST em uso; troca quando o hi
 static bool     temDado = false;           // 0.7.7: alguma cotação já chegou (de qualquer par); os preços ficam em parCot
 static uint32_t ultimoOkMs = 0;           // última confirmação (cotação ou resposta à sonda)
 static char     ultimoErro[112] = "";
+static uint32_t ultimoErroT = 0;           // 0.8.8: hora dele (0 = sem NTP)
 static uint32_t falhasSeguidas = 0, falhaDesdeMs = 0;
 
 // TLS
@@ -569,7 +469,6 @@ struct Abertura { double v; uint8_t origem; bool espera, precisa; uint32_t esper
 struct ParCot { double preco, var24; bool temDado, inicialFeita; uint32_t cotacoes; InfoPar info; Abertura ab; };
 static ParCot   parCot[MAX_PARES];
 static uint8_t  nPrinc = 1, princSlot[MAX_PARES] = {0}, princAtivo = 0;
-static uint32_t parSemPar = 0;             // mensagens de um par fora da tabela (descartadas)
 static inline uint8_t slotPrincipal() { return princSlot[princAtivo < nPrinc ? princAtivo : 0]; }
 static inline uint8_t slotGraf(uint8_t g) { return graf[g].par; }
 static inline bool ehPrincipal(uint8_t slot) { for (uint8_t i = 0; i < nPrinc; i++) if (princSlot[i] == slot) return true; return false; }
@@ -608,7 +507,6 @@ static char     chaveGrafico[96] = "";
 static WsLeitor leitorWs;
 static bool     wsAberto = false, wsFechar = false;
 static uint32_t wifiOkDesdeMs = 0;         // Wi-Fi conectado desde (para esperar o NTP na partida)
-static uint32_t ipDesdeMs = 0;             // último IP recebido (log do tempo até o NTP)
 static uint32_t wsDesdeMs = 0, wsUltimaMsgMs = 0, wsSondaMs = 0, wsProximaMs = 0;
 static uint32_t wsTentativas = 0, wsConexoes = 0, wsQuedas = 0;
 static uint32_t wsTickers = 0, wsSondas = 0, wsRespostas = 0, wsPings = 0, wsDescartados = 0;
@@ -651,8 +549,20 @@ static void registrarP(PGM_P fmt, ...) {
   size_t k = strlen(linha);
   linha[k++] = ']'; linha[k++] = ' ';
   va_list ap; va_start(ap, fmt); vsnprintf_P(linha + k, sizeof linha - k, fmt, ap); va_end(ap);
-  size_t n = strlen(linha);
-  logAnel.acrescentar(linha, n);
+  logAnel.acrescentar(linha, inteiroUtf8(linha, strlen(linha)));   // 0.8.8: o corte não parte um acento
+}
+
+// 0.6.4: o que a volta do loop fez (MV_*), para a memória, a volta mais longa e o log: "histórico, desenho"
+static void contextoTxt(uint8_t mv, char* out, size_t n) {
+  static const char NOMES[][16] PROGMEM = {"página", "histórico", "conexão do WS", "desenho", "atualização"};   // na ordem dos bits
+  out[0] = 0;
+  for (uint8_t i = 0; i < 5; i++) {
+    if (!(mv & (1u << i))) continue;
+    if (out[0]) strlcat(out, ", ", n);
+    size_t k = strlen(out);
+    snprintf_P(out + k, n - k, PSTR("%S"), NOMES[i]);
+  }
+  if (!out[0]) strlcpy(out, "só o loop", n);
 }
 
 // ---------------------------------------------------------------------------
@@ -756,7 +666,6 @@ static void vigia() {
   // estourava aos 24,8 dias e a vigia reiniciava o relógio com as cotações chegando
   if (temDado && agora - ultimoOkMs < agora - ref) ref = ultimoOkMs;
   if (agora - ref > VIGIA_MS) {
-    registrar("vigia: 30 min sem dados da Binance com Wi-Fi; reiniciando");
     reiniciarPor(MR_VIGIA);
   }
 }
@@ -976,7 +885,6 @@ static bool atuDevida() {
 static void iniciarProtecao() {
   protPasso = 0;
   protPassoMs = protInicioMs = millis();
-  protVezes++;
   protPiscaVisivel = -1;
   protVerif = atuDevida();                 // 0.7.2: esta passada faz a verificação (0.8.3: no máximo 1 por semana)
   if (protVerif) atuPendente = true;
@@ -1065,7 +973,6 @@ static void atualizarTela() {
       return;
     }
     senhaRevelar = false; redesenhar = true;
-    registrar("senha: saiu da tela (1 min)");
   }
   if (senhaNaoVista && millis() - senhaTelaDesdeMs < SENHA_TELA_MS) {   // senha gerada que ninguém viu
     if (redesenhar) {
@@ -1166,7 +1073,7 @@ static void ligarAP() {
   modoAP = true;
   ultimaTentativaWifi = millis();
   redesenhar = true;
-  registrar("Wi-Fi indisponível; rede de configuração %s (WPA2) em %s", AP_SSID, WiFi.softAPIP().toString().c_str());
+  registrar("Wi-Fi: sem conexão; rede %s ligada", AP_SSID);
 }
 
 static void desligarAP() {
@@ -1183,22 +1090,20 @@ static void iniciarWifi() {
   WiFi.hostname(HOSTNAME);
   WiFi.setAutoReconnect(true);
 
-  hConectou = WiFi.onStationModeConnected([](const WiFiEventStationModeConnected& e) {
-    registrarD("Wi-Fi associado a %s, canal %u", e.ssid.c_str(), e.channel);
-  });
+  // 0.8.8: só conta (e registra) a queda de quem estava conectado; antes cada tentativa sem sucesso somava uma
+  static bool comIp = false;
   hIp = WiFi.onStationModeGotIP([](const WiFiEventStationModeGotIP& e) {
-    registrarD("IP %s", e.ip.toString().c_str());
-    ipDesdeMs = millis() | 1;
+    if (!comIp) registrar("Wi-Fi: %s, IP %s", WiFi.SSID().c_str(), e.ip.toString().c_str());
+    comIp = true;
     ajustarServidoresDns();                // 0.5.3: o DNS principal já na 1ª consulta (antes era no loop)
   });
   hCaiu = WiFi.onStationModeDisconnected([](const WiFiEventStationModeDisconnected& e) {
-    static uint32_t ultimoLog = 0;
-    quedasWifi++;
     esquecerDnsRede();                     // 0.7.6: o DHCP da próxima rede (ou da mesma) informa de novo
-    if (millis() - ultimoLog > 30000) {   // tentativas repetidas não enchem o log
-      ultimoLog = millis();
-      registrarD("Wi-Fi desconectado (motivo %u)", e.reason);
-    }
+    if (!comIp) return;
+    comIp = false;
+    if (wifiTestando) return;              // troca de rede pedida pela página
+    quedasWifi++;
+    registrarD("Wi-Fi: caiu (motivo %u)", e.reason);
   });
 
   // Ordem: rede configurada pela web, credenciais do SDK, EEPROM do original (sem repetir a mesma).
@@ -1215,7 +1120,7 @@ static void iniciarWifi() {
     strlcpy(redeTentada, ss[i], sizeof redeTentada);
     telaConectando(ss[i]);
     if (conectar(ss[i], ps[i], WIFI_TENTATIVA_MS)) origemWifi = ORDEM[i];
-    else registrarD("Wi-Fi: %s não conectou em %lu s", ss[i], (unsigned long)(WIFI_TENTATIVA_MS / 1000));
+    else registrarD("Wi-Fi: %s não conectou", ss[i]);
   }
   memset(ps, 0, sizeof ps);
   if (origemWifi == W_NENHUMA) {
@@ -1223,9 +1128,6 @@ static void iniciarWifi() {
     ligarAP();
     return;
   }
-  quedasWifi = 0;   // as tentativas da partida não contam como queda
-  registrar("Wi-Fi conectado pela rede %s", origemWifi == W_CFG ? "configurada na web" :
-            origemWifi == W_SDK ? "do SDK" : "da EEPROM do original");
 }
 
 static OrigemWifi origemDe(const char* ssid) {
@@ -1237,7 +1139,7 @@ static OrigemWifi origemDe(const char* ssid) {
   return W_EEPROM;
 }
 
-static void salvarConfigP(bool registrarSucesso);
+static void salvarRedeTestada();
 
 // Senha aleatória: 12 letras/dígitos sem os confundíveis (0 O 1 l i), em 3 grupos: "k7m2-x9pq-4hrt"
 // (~59 bits). Gerador de hardware do ESP8266 (aleatório de fato com o rádio ligado), sem viés.
@@ -1268,8 +1170,7 @@ static void vigiarTesteWifi() {
     snprintf_P(wifiTesteResultado, sizeof wifiTesteResultado, PSTR("%s conectou e foi salva"), testeSsid);
     wifiTrocaT = agoraParede();
     wifiTesteFalhaT = 0;                   // 0.8.7: senão o status mostrava a hora de uma falha anterior
-    registrar("Wi-Fi: conectado à nova rede %s", testeSsid);
-    salvarConfigP(true);
+    salvarRedeTestada();
     if (modoAP) desligarAP();
     return;
   }
@@ -1278,7 +1179,7 @@ static void vigiarTesteWifi() {
   memset(testePass, 0, sizeof testePass);
   snprintf_P(wifiTesteResultado, sizeof wifiTesteResultado, PSTR("%s não conectou; mantida a anterior"), testeSsid);
   wifiTesteFalhaT = agoraParede();
-  registrar("Wi-Fi: %s não conectou em 25 s; voltando à rede anterior", testeSsid);
+  registrar("Wi-Fi: %s não conectou; mantida a rede anterior", testeSsid);
   if (origemWifi == W_CFG && ssidCfg[0]) iniciarEstacao(ssidCfg, passCfg);
   else {
     char ss[33], ps[65];
@@ -1303,7 +1204,7 @@ static void tentarProximaRede() {          // sem bloquear; reveza: configurada,
 static void vigiarWifi() {
   if (apReconfigurarEm && (int32_t)(millis() - apReconfigurarEm) >= 0) {   // senha nova na rede BTC-Clock
     apReconfigurarEm = 0;
-    if (modoAP) { WiFi.softAP(AP_SSID, senhaWeb); redesenhar = true; registrar("rede %s com a senha nova", AP_SSID); }
+    if (modoAP) { WiFi.softAP(AP_SSID, senhaWeb); redesenhar = true; }
   }
   vigiarTesteWifi();
   if (wifiTestando) return;
@@ -1313,7 +1214,7 @@ static void vigiarWifi() {
     if (modoAP) {
       origemWifi = origemDe(WiFi.SSID().c_str());
       desligarAP();
-      registrar("Wi-Fi de volta (%s); rede de configuração desligada", WiFi.SSID().c_str());
+      registrar("rede %s desligada", AP_SSID);
     }
     return;
   }
@@ -1333,15 +1234,15 @@ static void vigiarWifi() {
 // ---------------------------------------------------------------------------
 // Cotação: estado comum
 // ---------------------------------------------------------------------------
-#define falha(f, ...) falhaP(PSTR(f), ##__VA_ARGS__)
-static void falhaP(PGM_P fmt, ...) {
+// erro: só guarda o texto e a hora (0.8.8). falha: também conta como falha da Binance. Quem desiste é que registra
+// no log, uma vez, com o motivo (o histórico ou o WebSocket).
+#define erro(f, ...) erroP(PSTR(f), ##__VA_ARGS__)
+#define falha(f, ...) do { erroP(PSTR(f), ##__VA_ARGS__); if (falhasSeguidas++ == 0) falhaDesdeMs = millis(); } while (0)
+static void erroP(PGM_P fmt, ...) {
   static char t[sizeof ultimoErro];       // o próprio ultimoErro pode vir nos argumentos
   va_list ap; va_start(ap, fmt); vsnprintf_P(t, sizeof t, fmt, ap); va_end(ap);
   memcpy(ultimoErro, t, sizeof t);
-  if (falhasSeguidas++ == 0) {            // no log só a primeira falha da sequência
-    falhaDesdeMs = millis();
-    registrarD("Binance: falha (%s)", ultimoErro);
-  }
+  ultimoErroT = agoraParede();
 }
 
 // Toda confirmação da Binance passa por aqui: mede o maior silêncio entre duas
@@ -1376,11 +1277,6 @@ static void definirAbertura(uint8_t slot, double p, uint8_t origem) {   // 0.6.5
   Abertura& a = parCot[slot].ab;
   a.v = p; a.origem = origem; a.quandoT = agoraParede();
   a.precisa = false; a.espera = false;
-  time_t d = aberturaDiaT; struct tm lt; localtime_r(&d, &lt);
-  char n[24]; precoBR(p, casasPreco(p), n, sizeof n);
-  const InfoPar& ip = parCot[slot].info;
-  registrarD("abertura do dia %02d/%02d (%s): %s%s%s (%s)", lt.tm_mday, lt.tm_mon + 1, ip.rotulo, ip.prefixo, ip.prefixo[0] ? " " : "", n,
-            origem == AB_STREAM ? "1ª cotação depois de 00:00" : origem == AB_VELAS ? "das velas carregadas" : "vela de 1 h das 00:00");
 }
 
 // 0.6.5: vela em curso de cada gráfico pelo preço (o stream não manda mais velas)
@@ -1407,7 +1303,7 @@ static void novaCotacao(uint8_t slot, double ultimo, double abertura, uint32_t t
   if (falhasSeguidas) {
     static char dv[24];
     duracao((millis() - falhaDesdeMs) / 1000, dv, sizeof dv);
-    registrarD("Binance: voltou após %s", dv);
+    registrarD("Binance: de volta após %s", dv);
     falhasSeguidas = 0;
   }
 }
@@ -1539,22 +1435,20 @@ static bool consultarDns(const IPAddress& servidor, const char* host, IPAddress&
 
 static bool resolverHost(const char* host, IPAddress& ip) {
   uint32_t t0 = millis();
-  char pr[16]; textoIp(dnsPrincipal, pr, sizeof pr);
   if (consultarDns(dnsPrincipal, host, ip)) {
     dnsPeloPrincipal++;
   } else if (dnsRoteador.isSet() && dnsRoteador != dnsPrincipal && consultarDns(dnsRoteador, host, ip)) {
     dnsPeloRoteador++;
-    registrarD("DNS: %s pelo DHCP da rede (%s não respondeu)", host, pr);
+    registrarD("DNS: o principal não respondeu; usado o da rede");
   } else if (ipHost[indiceHost(host)]) {
     ip = IPAddress(ipHost[indiceHost(host)]);
     dnsPeloUltimoIp++;
-    char t[16]; snprintf_P(t, sizeof t, PSTR("%u.%u.%u.%u"), ip[0], ip[1], ip[2], ip[3]);
-    registrarD("DNS: %s sem resposta; usando o último IP (%s)", host, t);
+    registrarD("DNS: sem resposta; usado o último IP de %s", host);
   } else {
     dnsFalhas++;
     dnsUltimoMs = millis() - t0;
     stDns.add((int32_t)dnsUltimoMs);
-    snprintf_P(ultimoErro, sizeof ultimoErro, PSTR("DNS: %s sem resposta (%s e DHCP da rede)"), host, pr);
+    erro("DNS sem resposta para %s", host);
     return false;
   }
   dnsUltimoMs = millis() - t0;
@@ -1576,12 +1470,11 @@ static uint8_t nivelPara(uint16_t reg) {
 }
 
 // Registro recusado (erro 6): sobe o endereço direto para o nível em que ele cabe. false = já no máximo.
-static bool subirNivel(uint8_t& nivel, uint16_t reg, const char* quando) {
+static bool subirNivel(uint8_t& nivel, uint16_t reg) {
   uint8_t n = reg ? nivelPara(reg) : (uint8_t)(nivel + 1);
   if (n <= nivel) n = nivel + 1;
   if (n >= N_NIVEIS) return false;
-  registrarD("TLS: %s (%s) mandou registro de %u B (não cabe em %u KB); %s com %u KB", tlsHost, ipTls, reg,
-            TAM_RX[nivel] / 1024, quando, TAM_RX[n] / 1024);
+  registrarD("TLS: registro de %u B de %s; buffer de %u para %u KB", reg, tlsHost, TAM_RX[nivel] / 1024, TAM_RX[n] / 1024);
   nivel = n;
   return true;
 }
@@ -1596,12 +1489,10 @@ static bool abrirTls(const char* host, uint16_t porta) {
   tlsHost = host;
   snprintf_P(ipTls, sizeof ipTls, PSTR("%u.%u.%u.%u"), ip[0], ip[1], ip[2], ip[3]);
   uint8_t& nivel = nivelDe(host);
-  bool subiu = false;
   for (int tentativa = 0; tentativa < 3; tentativa++) {
     // 0.4.8: 16 KB só com heap de sobra (na 0.4.7 o heap mínimo caiu a 5,9 KB com 16 KB)
     if (TAM_RX[nivel] == 16384 && ESP.getFreeHeap() < 16384UL + 325UL + 13312UL) {
-      snprintf_P(ultimoErro, sizeof ultimoErro, PSTR("TLS %s: sem heap para 16 KB (%lu livres)"), host, (unsigned long)ESP.getFreeHeap());
-      registrarD("TLS: %s precisa de 16 KB, mas há só %lu B de heap; não tentado", host, (unsigned long)ESP.getFreeHeap());
+      erro("TLS em %s: sem heap para 16 KB (%lu B livres)", host, (unsigned long)ESP.getFreeHeap());
       nivel = 2;
       return false;
     }
@@ -1622,22 +1513,18 @@ static bool abrirTls(const char* host, uint16_t porta) {
       blocoComTls = ESP.getMaxFreeBlockSize();
       conexoesTls++;
       notarRegistros();
-      if (subiu) registrarD("TLS: %s conectou com %u KB", host, rxTls / 1024);
       return true;
     }
     uint32_t dur = millis() - t0;
     char e[32];
     int cod = tls.getLastSSLError(e, sizeof e);
-    snprintf_P(ultimoErro, sizeof ultimoErro, PSTR("TLS %s (%s):%u erro %d (%s) %u KB %lu ms heap %lu"),
-               host, ipTls, porta, cod, e, rxTls / 1024, (unsigned long)dur, (unsigned long)ESP.getFreeHeap());
+    erro("TLS %d (%s) em %s, %lu ms, heap %lu B, buffer %u KB, IP %s", cod, e, host, (unsigned long)dur,
+         (unsigned long)ESP.getFreeHeap(), rxTls / 1024, ipTls);
     tls.stop();
-    if (cod == TLS_ERR_GRANDE && subirNivel(nivel, tls.registroRecusado(), "tentando de novo")) {
-      subiu = true;
-      continue;
-    }
+    if (cod == TLS_ERR_GRANDE && subirNivel(nivel, tls.registroRecusado())) continue;
     if (nivel == 3) {                      // nem com 16 KB: a próxima tentativa volta a 8 KB
       nivel = 2;
-      registrarD("TLS: %s falhou com 16 KB; a próxima tentativa usa 8 KB", host);
+      registrarD("TLS: %s falhou com 16 KB; volta a 8 KB", host);
     }
     return false;
   }
@@ -1646,7 +1533,7 @@ static bool abrirTls(const char* host, uint16_t porta) {
 
 static void quedaDeBlocoGrande() {        // conexão caiu: se foi registro grande demais, este endereço sobe de nível
   notarRegistros();
-  if (tls.getLastSSLError() == TLS_ERR_GRANDE && tlsHost[0]) subirNivel(nivelDe(tlsHost), tls.registroRecusado(), "próxima conexão");
+  if (tls.getLastSSLError() == TLS_ERR_GRANDE && tlsHost[0]) subirNivel(nivelDe(tlsHost), tls.registroRecusado());
 }
 
 static int lerLinha(char* buf, size_t n, uint32_t prazo) {
@@ -1698,7 +1585,7 @@ static int statusHttp(const char* l) {
 }
 
 // GET no REST da Binance, corpo entregue em pedaços (chunked ou Content-Length).
-static bool httpGet(const char* host, const char* caminho, AoCorpo aoCorpo, void* ctx, bool manter, const char* nome) {
+static bool httpGet(const char* host, const char* caminho, AoCorpo aoCorpo, void* ctx, bool manter) {
   uint32_t prazo = millis() + PRAZO_REDE_MS;
   static char lin[96];
   int status = 0;
@@ -1706,30 +1593,29 @@ static bool httpGet(const char* host, const char* caminho, AoCorpo aoCorpo, void
   bool chunked = false, fechar = false, ok = false;
 
   if (!tls.connected()) {
-    if (!abrirTls(host, 443)) { falha("%s: %s", nome, ultimoErro); return false; }
+    if (!abrirTls(host, 443)) { falha("%s", ultimoErro); return false; }
   }
   {
     int n = snprintf_P(trabalho, sizeof trabalho, PSTR("GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: BTC-Clock\r\n"
                      "Accept: application/json\r\nConnection: keep-alive\r\n\r\n"), caminho, host);
-    if (tls.write((const uint8_t*)trabalho, n) != (size_t)n) { falha("%s: envio", nome); goto fim; }
+    if (tls.write((const uint8_t*)trabalho, n) != (size_t)n) { falha("%s: envio", host); goto fim; }
   }
   if (lerLinha(lin, sizeof lin, prazo) < 0) {   // (o nível sobe em fim:)
     char e[32]; int cod = tls.getLastSSLError(e, sizeof e);
-    falha("%s: sem resposta de %s (TLS %d, %s, %u KB, registro %u B)", nome, ipTls, cod, tls.connected() ? "aberta" : "fechada",
-          rxTls / 1024, tls.registroRecusado());
+    falha("%s: sem resposta (TLS %d, %s, buffer %u KB, IP %s)", host, cod, tls.connected() ? "aberta" : "fechada", rxTls / 1024, ipTls);
     goto fim;
   }
-  if ((status = statusHttp(lin)) < 0) { falha("%s: resposta inválida", nome); goto fim; }
+  if ((status = statusHttp(lin)) < 0) { falha("%s: resposta inválida", host); goto fim; }
   while (true) {
     int n = lerLinha(lin, sizeof lin, prazo);
-    if (n < 0) { falha("%s: cabeçalho incompleto", nome); goto fim; }
+    if (n < 0) { falha("%s: cabeçalho incompleto", host); goto fim; }
     if (n == 0) break;
     if (!strncasecmp_P(lin, PSTR("content-length:"), 15)) tamanho = atol(lin + 15);
     else if (!strncasecmp_P(lin, PSTR("transfer-encoding:"), 18) && strcasestr(lin, "chunked")) chunked = true;
     else if (!strncasecmp_P(lin, PSTR("connection:"), 11) && strcasestr(lin, "close")) fechar = true;
   }
   if (status != 200) {
-    falha("%s: HTTP %d", nome, status);
+    falha("%s: HTTP %d", host, status);
     fechar = true;
     goto fim;
   }
@@ -1737,12 +1623,12 @@ static bool httpGet(const char* host, const char* caminho, AoCorpo aoCorpo, void
     static char pedaco[128];
     if (chunked) {
       while (true) {
-        if (lerLinha(lin, sizeof lin, prazo) < 0) { falha("%s: bloco incompleto", nome); goto fim; }
+        if (lerLinha(lin, sizeof lin, prazo) < 0) { falha("%s: bloco incompleto", host); goto fim; }
         unsigned long n = strtoul(lin, nullptr, 16);
         if (n == 0) { lerLinha(lin, sizeof lin, prazo); break; }
         while (n) {
           size_t k = n > sizeof pedaco ? sizeof pedaco : n;
-          if (!lerBytes(pedaco, k, prazo)) { falha("%s: corpo incompleto", nome); goto fim; }
+          if (!lerBytes(pedaco, k, prazo)) { falha("%s: corpo incompleto", host); goto fim; }
           if (!aoCorpo(pedaco, k, ctx)) { fechar = true; goto fim; }
           n -= k;
         }
@@ -1751,12 +1637,12 @@ static bool httpGet(const char* host, const char* caminho, AoCorpo aoCorpo, void
     } else if (tamanho >= 0) {
       while (tamanho > 0) {
         size_t k = (size_t)tamanho > sizeof pedaco ? sizeof pedaco : (size_t)tamanho;
-        if (!lerBytes(pedaco, k, prazo)) { falha("%s: corpo incompleto", nome); goto fim; }
+        if (!lerBytes(pedaco, k, prazo)) { falha("%s: corpo incompleto", host); goto fim; }
         if (!aoCorpo(pedaco, k, ctx)) { fechar = true; goto fim; }
         tamanho -= k;
       }
     } else {
-      falha("%s: resposta sem tamanho", nome);
+      falha("%s: resposta sem tamanho", host);
       goto fim;
     }
   }
@@ -1861,7 +1747,7 @@ static bool historicoPaginado(const char* sim, const char* intervalo, uint32_t b
 static const char* hostHistAtual = "";
 static bool pedirVelasHttp(const char* caminho, LeitorVelas& L) {
   lotePedidosAgora++;                      // 0.6.5: pedidos do lote (Diagnóstico)
-  return httpGet(hostHistAtual, caminho, aoCorpoVelas, &L, true, "histórico");
+  return httpGet(hostHistAtual, caminho, aoCorpoVelas, &L, true);
 }
 
 // 0.6.5: um gráfico (posição g) pelo endereço atual; mesmo incompleto, o que chegou vale (em ordem)
@@ -1873,7 +1759,7 @@ static bool buscarGrafico(uint8_t g, uint32_t agora) {
   const uint16_t total = (uint16_t)pr.n * pr.mult + pr.mult - 1;   // mult - 1 a mais: 1ª agrupada incompleta
   bool ok = historicoPaginado(parSim[slotGraf(g)], pr.intervalo, pr.seg / pr.mult, total, agora, agora > 1700000000, L, pedirVelasHttp);
   if (L.n) { graf[g].n = L.n; chaveGrafico[0] = 0; }
-  if (ok && !L.n) { falha("histórico: resposta sem velas"); ok = false; }
+  if (ok && !L.n) { falha("resposta sem velas"); ok = false; }
   if (ok) { graf[g].precisa = false; loteGraficos++; loteVelas += L.n; }
   return ok;
 }
@@ -1924,7 +1810,7 @@ static bool buscarAbertura(uint8_t slot) {
   aberturaPedidos++;
   loteAbertura = true;
   if (!pedirVelasHttp(caminho, L)) { aberturaFalhas++; return false; }
-  if (!L.n || v[0].t != aberturaDiaT || v[0].o <= 0) { aberturaFalhas++; falha("abertura do dia: sem a vela das 00:00"); return false; }
+  if (!L.n || v[0].t != aberturaDiaT || v[0].o <= 0) { aberturaFalhas++; falha("sem a vela das 00:00"); return false; }
   definirAbertura(slot, v[0].o, AB_HISTORICO);
   return true;
 }
@@ -1954,14 +1840,13 @@ static void buscarCotacaoInicial(uint8_t slot) {
   snprintf_P(caminho, sizeof caminho, PSTR("/api/v3/ticker/24hr?symbol=%s&type=MINI"), parSim[slot]);
   lotePedidosAgora++;
   uint32_t fs = falhasSeguidas;
-  bool ok = httpGet(hostHistAtual, caminho, aoCorpoTicker, &L, true, "cotação inicial");
+  bool ok = httpGet(hostHistAtual, caminho, aoCorpoTicker, &L, true);
   double c = 0, o = 0;
   if (ok && campoNumero(L.b, "lastPrice", c) && campoNumero(L.b, "openPrice", o) && c > 0 && o > 0) {
     if (!pc.temDado) { pc.preco = c; pc.var24 = (c / o - 1.0) * 100.0; pc.temDado = true; temDado = true; }
-    registrarD("cotação inicial de %s pelo REST", pc.info.rotulo);
   } else {
     falhasSeguidas = fs;                   // não é falha da Binance: o stream traz o preço quando mudar
-    registrarD("cotação inicial de %s: sem resposta (espera o stream)", pc.info.rotulo);
+    registrarD("cotação inicial de %s: %s", pc.info.rotulo, ok ? "resposta inválida" : ultimoErro);
   }
 }
 
@@ -2009,10 +1894,7 @@ static void buscarHistorico() {
     loteAtivo = true; loteTentativa = 0; loteTrocou = false; loteT0 = millis();
     loteGraficos = 0; loteVelas = 0; lotePedidosAgora = 0; loteAbertura = false;
     bool primarioEmEspera = histPrimarioFalhouMs && desde(histPrimarioFalhouMs) < HIST_VOLTA_MS;
-    if (!primarioEmEspera && histPrimarioFalhouMs) {
-      histPrimarioFalhouMs = 0;
-      registrarD("histórico: voltando a tentar %s", HOSTS_HIST[histPref]);
-    }
+    if (!primarioEmEspera) histPrimarioFalhouMs = 0;
     hostHist = primarioEmEspera ? histReserva : histPref;
   }
   const char* iv[MAX_GRAF]; uint8_t nv[MAX_GRAF];
@@ -2044,14 +1926,12 @@ static void buscarHistorico() {
     if (hostHist == histPref) histPrimarioFalhouMs = 0;
     lotePedidos = lotePedidosAgora;
     historicoOk++;
+    if (histFalhasSeguidas) registrarD("histórico: carregado por %s após %u falha(s)", HOSTS_HIST[hostHist], histFalhasSeguidas);
     histFalhasSeguidas = 0;
     historicoMs = millis() - loteT0;
     if (historicoMs > historicoMsMax) historicoMsMax = historicoMs;
     carimbo(historicoQuando, sizeof historicoQuando);
     precisaHistorico = false;
-    if (lotePedidosAgora && (loteGraficos || !loteAbertura))
-      registrarD("histórico: %u gráfico(s), %u velas, %u pedido(s) por %s em %lu ms", loteGraficos, loteVelas, lotePedidos,
-                HOSTS_HIST[hostHist], (unsigned long)historicoMs);
     return;
   }
   // Falha neste passo: o que já chegou fica (graf[].precisa = false); o resto tenta de novo
@@ -2062,14 +1942,11 @@ static void buscarHistorico() {
     if (hostHist == histPref) histPrimarioFalhouMs = millis() | 1;
     else histReserva = proximoHist(hostHist);
   }
-  if (++loteTentativa < 4 && subiu) {
-    registrarD("histórico: nova tentativa já, com %u KB", TAM_RX[nivelDe(host)] / 1024);
-    return;
-  }
+  if (++loteTentativa < 4 && subiu) return;   // de novo já, com o buffer maior
   if (loteTentativa < 4 && !loteTrocou && WiFi.status() == WL_CONNECTED) {
     loteTrocou = true;
     hostHist = histReserva;
-    registrarD("histórico: %s falhou (%s); tentando já %s", host, ultimoErro, HOSTS_HIST[hostHist]);
+    if (!histFalhasSeguidas) registrarD("histórico: %s; tentando %s", ultimoErro, HOSTS_HIST[hostHist]);
     return;
   }
   loteAtivo = false;
@@ -2080,8 +1957,7 @@ static void buscarHistorico() {
   if (e > HIST_ESPERA_MAX_MS) e = HIST_ESPERA_MAX_MS;
   if (histFalhasSeguidas < 255) histFalhasSeguidas++;
   proximoHistMs = millis() + e;
-  registrarD("histórico falhou (%u): %s", histFalhasSeguidas, ultimoErro);
-  registrarD("histórico: nova tentativa em %lu s", (unsigned long)(e / 1000));
+  if (histFalhasSeguidas == 1) registrarD("histórico: %s; de novo em %lu s", ultimoErro, (unsigned long)(e / 1000));   // 0.8.8: só a 1ª da sequência
 }
 
 // ---------------------------------------------------------------------------
@@ -2102,7 +1978,7 @@ static void aoQuadroWs(uint8_t op, bool fin, const char* d, uint16_t n, bool cor
   if (strstr_P(d, PSTR("\"24hrMiniTicker\""))) {
     double c, o;
     int8_t slot = parDaMensagem(d, parSim, MAX_PARES);   // 0.7.6: par pelo campo "s"
-    if (slot < 0) { parSemPar++; wsDescartados++; }
+    if (slot < 0) wsDescartados++;                       // par fora da tabela
     else if (campoNumero(d, "c", c) && campoNumero(d, "o", o) && c > 0 && o > 0) {
       wsTickers++;
       wsTentativas = 0;
@@ -2150,19 +2026,19 @@ static bool abrirWs() {
                    "Upgrade: websocket\r\nConnection: Upgrade\r\n"
                    "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nUser-Agent: BTC-Clock\r\n\r\n"),
                    s.host, s.porta, k64);
-  if (n >= (int)sizeof trabalho) { snprintf_P(ultimoErro, sizeof ultimoErro, PSTR("WS: pedido grande demais")); tls.stop(); return false; }
-  if (tls.write((const uint8_t*)trabalho, n) != (size_t)n) { snprintf_P(ultimoErro, sizeof ultimoErro, PSTR("WS: envio")); tls.stop(); return false; }
+  if (n >= (int)sizeof trabalho) { erro("WS: pedido grande demais"); tls.stop(); return false; }
+  if (tls.write((const uint8_t*)trabalho, n) != (size_t)n) { erro("WS: envio"); tls.stop(); return false; }
   uint32_t prazo = millis() + PRAZO_REDE_MS;
   static char lin[96];
   if (lerLinha(lin, sizeof lin, prazo) < 0 || !strstr_P(lin, PSTR(" 101"))) {
     quedaDeBlocoGrande();
-    snprintf_P(ultimoErro, sizeof ultimoErro, PSTR("WS: handshake (%.40s)"), lin);
+    erro("WS: handshake (%.40s)", lin);
     tls.stop();
     return false;
   }
   while (true) {
     int k = lerLinha(lin, sizeof lin, prazo);
-    if (k < 0) { snprintf_P(ultimoErro, sizeof ultimoErro, PSTR("WS: cabeçalho incompleto")); tls.stop(); return false; }
+    if (k < 0) { erro("WS: cabeçalho incompleto"); tls.stop(); return false; }
     if (k == 0) break;
   }
   leitorWs.aoQuadro = aoQuadroWs;
@@ -2179,7 +2055,11 @@ static void falhaServidorWs();
 
 // PEDIDA = fechada por nós (busca, troca de par, de servidor ou da CPU, verificação): não conta como falha do
 // servidor nem no maior silêncio. 0.8.6: antes isso era deduzido do texto do motivo.
-enum class QuedaWs : uint8_t { FALHA, PEDIDA };
+// 0.8.8: SONDA e SILENCIO são falhas, contadas à parte no Diagnóstico.
+enum class QuedaWs : uint8_t { FALHA, PEDIDA, SONDA, SILENCIO };
+static uint32_t wsQuedasPor[4] = {0, 0, 0, 0};   // na ordem de QuedaWs
+static bool wsFora = false;                // a falha já foi ao log; a próxima conexão registra a volta
+static bool wsTrocaNoLog = false;          // idem para a troca de servidor (sem repetir numa queda longa)
 // 0.7.7: motivo na flash (PSTR) ou o próprio wsMotivoQueda (a leitura de flash também lê a RAM)
 static void quedaWs(PGM_P motivoP, QuedaWs tipo) {
   uint32_t durS = (millis() - wsDesdeMs) / 1000;
@@ -2194,12 +2074,16 @@ static void quedaWs(PGM_P motivoP, QuedaWs tipo) {
   tls.stop();
   wsAberto = false;
   wsQuedas++;
+  wsQuedasPor[(uint8_t)tipo]++;
   marcarHistorico();                      // preenche as velas perdidas antes de reconectar
   // 0.8.6: sem falha em espera, busca já; um prazo de mais de 24,8 dias atrás parecia estar no futuro
   if (!histFalhasSeguidas) proximoHistMs = millis();
-  static char dq[24];                     // 0.6.4: "15 h 48 min" em vez de "56910 s" (estático: caminho fundo)
-  duracao(durS, dq, sizeof dq);
-  registrarD("WS: queda após %s (%s)", dq, wsMotivoQueda);
+  if (!pedida) {                           // 0.8.8: o fechamento pedido por nós não vai ao log
+    wsFora = true;
+    static char dq[24];                    // 0.6.4: "15 h 48 min" em vez de "56910 s" (estático: caminho fundo)
+    duracao(durS, dq, sizeof dq);
+    registrarD("WS: caiu após %s (%s)", dq, wsMotivoQueda);
+  }
   wsProximaMs = millis();                 // reconecta já; as esperas crescem se falhar
 }
 
@@ -2219,7 +2103,7 @@ static void falhaServidorWs() {
     servidorWs = (uint8_t)wsTesteVolta; wsTesteVolta = -1;
     wsFalhasServidor = 0; wsTentativas = 0;
     wsSaiuPrefMs = millis() | 1;           // próxima tentativa em HIST_VOLTA_MS
-    registrarD("WS: %s falhou de novo; voltando a %s (nova tentativa em 30 min)", p, nomeWs(servidorWs));
+    registrarD("WS: %s falhou de novo; de volta à reserva %s", p, nomeWs(servidorWs));
     return;
   }
   if (++wsFalhasServidor < WS_FALHAS_TROCA) return;
@@ -2228,7 +2112,8 @@ static void falhaServidorWs() {
   servidorWs = (uint8_t)((servidorWs + 1) % N_WS);
   if (servidorWs == wsPref) wsSaiuPrefMs = 0;
   wsTentativas = 0;                        // tenta o próximo logo
-  registrarD("WS: %u falhas seguidas; passando a %s", WS_FALHAS_TROCA, nomeWs(servidorWs));
+  if (!wsTrocaNoLog) registrarD("WS: %u falhas; passando a %s", WS_FALHAS_TROCA, nomeWs(servidorWs));
+  wsTrocaNoLog = true;
 }
 
 // 0.6.3: volta ao preferido, 30 min depois de sair dele ou pelo botão da página. Até a 0.6.2 a volta
@@ -2243,7 +2128,7 @@ static void voltarAoPreferidoWs(bool pedido) {
   wsTesteVolta = (int8_t)reserva;
   wsProximaMs = millis();
   if (pedido) registrarD("WS: voltando a %s (pedido na página)", nomeWs(wsPref));
-  else registrarD("WS: voltando a tentar %s (30 min na reserva)", nomeWs(wsPref));
+  else registrarD("WS: voltando a tentar %s", nomeWs(wsPref));
 }
 
 // ---------------------------------------------------------------------------
@@ -2409,9 +2294,8 @@ static void verificarAtualizacao() {
   bool manual = atuManual;
   atuPendente = atuManual = false;
   atuVerificando = true;
-  memVolta |= MV_HIST;
+  memVolta |= MV_ATU;
   atuVezes++;
-  atuTentT = agoraParede();
   atuErro[0] = 0;
   uint32_t t0 = millis();
   bool ok = false;
@@ -2433,10 +2317,10 @@ static void verificarAtualizacao() {
         atuCabe = m.tamanho <= ESP.getFreeSketchSpace();
         if (nova || manual)
           registrar("atualização: versão %s disponível (%lu B%s)", m.versao, (unsigned long)m.tamanho,
-                    atuCabe ? "" : "; maior que o espaço da OTA: gravar pelo Atualizador");
+                    atuCabe ? "" : "; não cabe: use o Atualizador");
       } else {
         atuEstado = AT_EM_DIA;
-        registrarD("atualização: em dia (publicada: %s, em %lu ms)", m.versao, (unsigned long)(millis() - t0));
+        registrarD("atualização: em dia (%s)", m.versao);
       }
       gravarVerificacao(m.versao);         // 0.8.3: antes do free (m está no buffer do Location)
     }
@@ -2495,21 +2379,13 @@ __attribute__((noinline)) static void vigiarWs() {   // 0.5.9: fora do loop(), p
     }
     // 0.6.6: um passo do lote por volta; o WebSocket só abre numa volta depois do fim do lote
     if (precisaBusca() && hora && (int32_t)(millis() - proximoHistMs) >= 0) { buscarHistorico(); return; }
-    static bool primeiraAbertura = true;   // diagnóstico: por que abriria antes do histórico na partida
-    if (primeiraAbertura) {
-      primeiraAbertura = false;
-      if (precisaBusca())
-        registrarD("WS: abrindo antes do histórico (NTP %s, hora %s, Wi-Fi há %lu s, busca em %ld s)", ntpOk ? "ok" : "não",
-                  time(nullptr) > 1700000000 ? "ok" : "não", (unsigned long)((desde(wifiOkDesdeMs)) / 1000),
-                  (long)((int32_t)(proximoHistMs - millis()) / 1000));
-    }
     if (abrirWs()) {                       // abrirTls fecha antes a conexão do histórico (uma TLS por vez)
-      if (wsTentativas) registrarD("WS: conectado a %s após %lu tentativa(s) (handshake %lu ms)",
-                                  nomeWs(servidorWs), (unsigned long)wsTentativas, (unsigned long)handshakeMs);
-      else registrarD("WS: conectado a %s (handshake %lu ms)", nomeWs(servidorWs), (unsigned long)handshakeMs);
+      if (wsFora || wsConexoes == 1) registrarD("WS: conectado a %s", nomeWs(servidorWs));
+      wsFora = wsTrocaNoLog = false;
       return;
     }
-    registrarD("WS: não conectou a %s (%s)", nomeWs(servidorWs), ultimoErro);
+    if (!wsFora) registrarD("WS: não conectou (%s)", ultimoErro);   // 0.8.8: só a 1ª da sequência
+    wsFora = true;
     agendarReconexao();
     falhaServidorWs();
     return;
@@ -2536,10 +2412,10 @@ __attribute__((noinline)) static void vigiarWs() {   // 0.5.9: fora do loop(), p
   if (!tls.connected()) { quedaWs(PSTR("conexão fechada"), QuedaWs::FALHA); return; }
   uint32_t agoraMs = millis();
   uint32_t silencio = agoraMs - wsUltimaMsgMs;   // nenhum quadro, nem ping
-  uint32_t base = (int32_t)(ultimoOkMs - wsDesdeMs) > 0 ? ultimoOkMs : wsDesdeMs;
+  uint32_t base = agoraMs - ultimoOkMs < agoraMs - wsDesdeMs ? ultimoOkMs : wsDesdeMs;   // a mais recente (0.8.8: sem o limite de 24,8 dias)
   uint32_t semConfirmar = agoraMs - base;        // 0.7.3: sem cotação nem resposta à sonda
-  if (silencio > WS_SILENCIO_MS) { quedaWs(PSTR("silêncio"), QuedaWs::FALHA); return; }
-  if (wsSondaMs && agoraMs - wsSondaMs > WS_SONDA_PRAZO_MS) { quedaWs(PSTR("sonda sem resposta"), QuedaWs::FALHA); return; }
+  if (silencio > WS_SILENCIO_MS) { quedaWs(PSTR("silêncio"), QuedaWs::SILENCIO); return; }
+  if (wsSondaMs && agoraMs - wsSondaMs > WS_SONDA_PRAZO_MS) { quedaWs(PSTR("sonda sem resposta"), QuedaWs::SONDA); return; }
   if (semConfirmar > wsSondaIntMs && !wsSondaMs) {   // par calado sem negociação: sonda (0.7.7: intervalo ajustável)
     static char m[48];
     int n = snprintf_P(m, sizeof m, PSTR("{\"method\":\"LIST_SUBSCRIPTIONS\",\"id\":%lu}"), (unsigned long)++wsIdSonda);
@@ -2562,7 +2438,6 @@ static void conferirDia() {
       Abertura& a = parCot[i].ab;
       if (!a.espera || desde(a.esperaMs) <= 60000) continue;
       a.espera = false;
-      registrarD("abertura do dia (%s): sem cotação 60 s depois da meia-noite; buscando", parCot[i].info.rotulo);
       if (ehPrincipal(i)) pedirAbertura(i);
     }
     return;
@@ -2634,7 +2509,7 @@ static void textoPrincipal(char* out, size_t n) {  // "BTC/BRL, ETH/BRL" (0.7.7)
 }
 
 // ---------------------------------------------------------------------------
-// Configuração salva (fase 4): setor da EEPROM do original, depois dos 512 B dele (config.h)
+// Configuração salva: setor da EEPROM do original, depois dos 512 B dele (config.h)
 // As mudanças valem na hora; só vão para a flash com "Salvar" (senha e Wi-Fi: na hora).
 // ---------------------------------------------------------------------------
 extern "C" uint32_t _EEPROM_start;
@@ -2908,8 +2783,6 @@ static void lerVerificacaoSalva(const ConfigDados& d) {
   if (!atuUltimaT && atuSalvoT) {
     atuUltimaT = atuSalvoT;
     rtcGravar(5, atuUltimaT);
-    char h[20]; textoHora(atuUltimaT, h, sizeof h);
-    registrar("atualização: última verificação lida da configuração (%s)", h);
   }
   if (atuEstado == AT_NUNCA && (atuSalvoVer[0] | atuSalvoVer[1] | atuSalvoVer[2])) {
     char v[12];
@@ -2919,7 +2792,7 @@ static void lerVerificacaoSalva(const ConfigDados& d) {
       strlcpy(atuM.versao, v, sizeof atuM.versao);
       atuCabe = true;                      // o tamanho só vem do manifesto: a instalação confere
       atuEstado = AT_NOVA;
-      registrar("atualização: versão %s encontrada antes (lida da configuração)", v);
+      registrar("atualização: versão %s disponível", v);
     } else atuEstado = AT_EM_DIA;
   }
 }
@@ -2934,10 +2807,10 @@ static void gravarVerificacao(const char* publicada) {
   if (!mudouVer && atuSalvoT && atuUltimaT >= atuSalvoT && atuUltimaT - atuSalvoT < ATU_GRAVAR_S) return;
   if (!setorConfere()) return;
   Config* c = (Config*)calloc(1, sizeof(Config));
-  if (!c) { registrar("atualização: verificação não gravada na configuração (sem memória)"); return; }
+  if (!c) { registrar("atualização: verificação não gravada (sem memória)"); return; }
   int8_t slot;
   if (!cfgCarregar(FLASH_CFG, *c, slot) || c->seq != cfgSeq) {
-    registrar("atualização: verificação não gravada (configuração salva não confere)");
+    registrar("atualização: verificação não gravada (a configuração não confere)");
   } else {
     bool igualAntes = crcAtual() == cfgCrcSalvo;
     c->d.atuVerifT = atuUltimaT;
@@ -2949,8 +2822,6 @@ static void gravarVerificacao(const char* publicada) {
       cfgSeq = c->seq; cfgSlot = slot;
       atuSalvoT = atuUltimaT; memcpy(atuSalvoVer, vb, 3);
       cfgCrcSalvo = igualAntes ? crcAtual() : cfgCrc(&c->d, sizeof c->d);
-      registrarD("atualização: verificação gravada na configuração (gravação %lu, posição %d)%s", (unsigned long)cfgSeq, slot,
-                 apagou ? "; setor apagado" : "");
     } else registrar("atualização: verificação não gravada: %s", cfgTexto(r));
   }
   memset(c, 0, sizeof(Config));            // não deixa senhas no heap
@@ -2973,10 +2844,9 @@ static void carregarConfig() {
     aplicarConfig(cfgBuf->d, true);
     lerVerificacaoSalva(cfgBuf->d);        // 0.8.3: antes do crcAtual (juntarConfig repete estes campos)
     cfgCrcSalvo = crcAtual();
-    registrarD("configuração carregada (gravação %lu, posição %d)", (unsigned long)cfgSeq, cfgSlot);
   } else {
     aplicarConfig(p, true);
-    registrarD("sem configuração salva: padrões");
+    registrarD("configuração: nada salvo, usando o padrão");
   }
   memset(cfgBuf, 0, sizeof(Config));       // não deixa senhas no heap
   free(cfgBuf);
@@ -3005,8 +2875,8 @@ static CfgResultado salvarConfig(bool forcarApagar = false) {
   if (r == CFG_OK) {
     cfgSeq = cfgBuf->seq; cfgSlot = slot; cfgExiste = true; cfgErro[0] = 0;
     cfgCrcSalvo = crcAtual();
-    registrar("configuração salva (gravação %lu, posição %d)%s", (unsigned long)cfgSeq, slot,
-              apagou ? "; setor apagado, dados do original regravados" : "");
+    registrar("configuração salva (gravação %lu)%s", (unsigned long)cfgSeq,
+              apagou ? "; setor apagado e regravado" : "");
   } else {
     cfgSalvaT = salvaAntes;
     snprintf_P(cfgErro, sizeof cfgErro, PSTR("%s"), cfgTexto(r));
@@ -3028,12 +2898,11 @@ static void registrarPartida() {
   uint32_t mot = ESP.getResetInfoPtr()->reason;
   if ((mot == REASON_DEFAULT_RST || mot == REASON_EXT_SYS_RST) && ant == PART_INICIO) {
     senhaRevelar = true;
-    registrar("senha na tela por 1 min (a partida anterior foi desligada antes de 10 s)");
+    registrar("senha na tela por 1 min (desligado antes de 10 s)");
   }
   if (livre < 0) {                         // registro cheio (512 partidas): apaga o setor, preservando tudo
     CfgResultado r = cfgExiste ? salvarConfig(true) : cfgApagarPreservando(FLASH_CFG);
     if (r != CFG_OK) { registrar("partidas: registro cheio, NÃO limpo: %s", cfgTexto(r)); return; }
-    registrar("partidas: registro cheio, limpo");
     livre = 0;
   }
   if (cfgPartidaMarcar(FLASH_CFG, livre, PART_INICIO)) partidaIdx = livre;
@@ -3047,7 +2916,7 @@ static void vigiarPartida() {              // aos 10 s: a partida deixa de ser "
 }
 
 // 0.6.8: o resultado era ignorado; 0.6.9: o texto da troca de rede diz se salvou
-static void salvarConfigP(bool) {
+static void salvarRedeTestada() {
   CfgResultado r = salvarConfig();
   if (r == CFG_OK) return;
   snprintf_P(wifiTesteResultado, sizeof wifiTesteResultado, PSTR("%s conectou, mas NÃO foi salva (%s)"), testeSsid, cfgTexto(r));
@@ -3076,7 +2945,7 @@ static bool origemOk() {
 static void recusarOutroSite() {
   webOutroSite++;
   if (!webOutroSiteMs || desde(webOutroSiteMs) > 60000)
-    registrar("página: pedido de outro site recusado (%s, origem %.40s)", webRota, server.header(F("Origin")).c_str());
+    registrar("página: recusado %s de outro site (%.40s)", webRota, server.header(F("Origin")).c_str());
   webOutroSiteMs = millis() | 1;
   server.send_P(403, PSTR("text/plain; charset=utf-8"), PSTR("pedido de outro site recusado"));
 }
@@ -3086,7 +2955,7 @@ static bool autorizado(bool sempre = false) {
   webEnvioMs = millis() | 1; webEnvioCortado = false; webEnvioIniciado = false;   // 0.7.5: prazo da resposta
   if (!sempre && ESP.getFreeHeap() < WEB_HEAP_MIN) {   // 0.6.7: sem montar nada, resposta curta
     if (!webRecusaMs || desde(webRecusaMs) > 60000)
-      registrarD("página: pedido recusado, pouca memória (%u B livres)", (unsigned)ESP.getFreeHeap());
+      registrarD("página: recusada por pouca memória (%u B)", (unsigned)ESP.getFreeHeap());
     webRecusas++; webRecusaT = agoraParede(); webRecusaMs = millis() | 1;
     server.sendHeader(F("Retry-After"), F("1"));
     server.send_P(503, PSTR("text/plain; charset=utf-8"), PSTR("relógio com pouca memória; tente de novo"));
@@ -3101,7 +2970,7 @@ static bool autorizado(bool sempre = false) {
     if (senhaNaoVista) {                   // alguém entrou com a senha nova: a tela volta ao normal
       senhaNaoVista = false;
       redesenhar = true;
-      registrar("senha nova usada na página; a tela volta ao normal");
+      registrar("senha: primeiro acesso à página");
       salvarConfig();
     }
     return true;
@@ -3119,6 +2988,7 @@ static void webEnviar(const char* p, size_t n) {   // 0.7.5: n == 0 encerra a re
   if (n) server.sendContent(p, n); else server.sendContent("");
   if (desde(webEnvioMs) > WEB_ENVIO_MS) {
     webEnvioCortado = true; webCortesEnvio++;
+    registrarD("página: envio lento cortado (%s)", webRota);
     server.client().abort();               // o navegador refaz na próxima consulta
     return;
   }
@@ -3234,13 +3104,8 @@ static void pctTexto(double pct, char* out, size_t n) {
   snprintf_P(out, n, PSTR("%c%lld,%02lld%%"), v < 0 ? '-' : '+', va / 100, va % 100);
 }
 
-static void apiStatus() {
-  if (!autorizado()) return;
-  server.sendHeader(F("Cache-Control"), F("no-store"));
-  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server.send(200, "application/json", "");
-  EnvioJson j;
-  uint32_t agora = millis();
+// 0.8.8: o status em uma função por seção da página (noinline: cada uma devolve a pilha antes da seguinte)
+static void __attribute__((noinline)) statusCotacao(EnvioJson& j, uint32_t agora) {
   // Cotação
   // 0.7.7: "cotacao" e "var_dia" são do 1º par da Principal; cada par em uso numa linha (par_d0..2)
   const ParCot& p0 = parCot[princSlot[0]];
@@ -3301,6 +3166,9 @@ static void apiStatus() {
     j.num(PSTR("intercalar"), intercalar);
   }
   j.num(PSTR("idade_s"), temDado ? (agora - ultimoOkMs) / 1000 : 0);
+}
+
+static void __attribute__((noinline)) statusWs(EnvioJson& j, uint32_t agora) {
   char d[24];
   if (wsAberto) {
     duracao((agora - wsDesdeMs) / 1000, d, sizeof d);
@@ -3328,12 +3196,18 @@ static void apiStatus() {
     uint32_t atualS = wsAberto ? (agora - wsDesdeMs) / 1000 : 0;   // a conexão atual também conta
     duracao(atualS > wsMaiorConexaoS ? atualS : wsMaiorConexaoS, d, sizeof d);
     milhar(wsConexoes, a, sizeof a); milhar(wsQuedas, b, sizeof b);
-    if (wsQuedas) j.fmt(PSTR("ws_conexoes"), PSTR("%s · quedas %s (última: %s) · maior %s"), a, b, wsMotivoQueda, d);
+    if (wsQuedas) j.fmt(PSTR("ws_conexoes"), PSTR("%s · quedas %s (pedidas %lu · sonda %lu · silêncio %lu · outras %lu; última: %s) · maior %s"), a, b,
+                        (unsigned long)wsQuedasPor[(uint8_t)QuedaWs::PEDIDA], (unsigned long)wsQuedasPor[(uint8_t)QuedaWs::SONDA],
+                        (unsigned long)wsQuedasPor[(uint8_t)QuedaWs::SILENCIO], (unsigned long)wsQuedasPor[(uint8_t)QuedaWs::FALHA], wsMotivoQueda, d);
     else j.fmt(PSTR("ws_conexoes"), PSTR("%s · sem quedas · maior %s"), a, d);
   }
   j.num(PSTR("ws_desc"), wsDescartados);
   }
-  if (ultimoErro[0]) j.texto(PSTR("ultimo_erro"), ultimoErro); else j.textoP(PSTR("ultimo_erro"), PSTR("-"));
+  if (ultimoErro[0] && ultimoErroT) { char h[20]; textoHora(ultimoErroT, h, sizeof h); j.fmt(PSTR("ultimo_erro"), PSTR("%s (%s)"), ultimoErro, h); }
+  else if (ultimoErro[0]) j.texto(PSTR("ultimo_erro"), ultimoErro); else j.textoP(PSTR("ultimo_erro"), PSTR("-"));
+}
+
+static void __attribute__((noinline)) statusGraficos(EnvioJson& j, uint32_t agora) {
   // Gráfico
   if (ligaGrafico) {                       // 0.6.5: "1h 20/20 · 6h 24/24 · 1d 24/24"
     static char v[64]; v[0] = 0;
@@ -3388,6 +3262,9 @@ static void apiStatus() {
           (unsigned long)((HIST_VOLTA_MS - (desde(histPrimarioFalhouMs))) / 60000 + 1));
   else j.fmt(PSTR("historico_det"), PSTR("sucessos %lu · falhas %lu · por %s"), (unsigned long)historicoOk, (unsigned long)historicoFalha, HOSTS_HIST[hostHist]);
   }
+}
+
+static void __attribute__((noinline)) statusTlsDns(EnvioJson& j) {
   j.num(PSTR("dur_principal"), durPrincipalS);
   j.num(PSTR("dur_grafico"), durGraficoS);
   j.num(PSTR("liga_principal"), ligaPrincipal);
@@ -3424,10 +3301,13 @@ static void apiStatus() {
     jsonUltimoP50Max(j, PSTR("dns_tempo"), stDns, dnsUltimoMs * 1000UL, 1000);
   }
   }
+}
+
+static void __attribute__((noinline)) statusSistema(EnvioJson& j) {
   // Sistema
   j.textoP(PSTR("versao"), PSTR(FW_NOME " " FW_VERSAO FW_VAR));
   j.num(PSTR("estavel"), ESTAVEL);         // 0.8.0: variante (1 = Estável, 0 = Desenvolvimento)
-  j.num(PSTR("uptime"), agora / 1000);
+  j.num(PSTR("uptime"), (uint32_t)(micros64() / 1000000ULL));   // 0.8.8: millis() volta a zero em 49,7 dias
   if (DIAG) {                             // 0.7.9: Diagnóstico: partidas, memória, desempenho, alimentação
   j.num(PSTR("boots"), boots);
   if (motivoUltimo == MR_WEB) j.textoP(PSTR("reset"), PSTR("pedido pela página"));
@@ -3467,14 +3347,9 @@ static void apiStatus() {
   }
   jsonTempos(j, PSTR("loop"), stLoop, 1);   // mais de 99% das voltas são ociosas: P99,9 mostra as com desenho/rede
   if (loopMaxMs) {                         // 0.6.5: a volta mais longa, com hora e o que ela fez
-    char u[16], h[20], c[48]; tempo(loopMaxUs, u, sizeof u); horaEvento(loopMaxT, loopMaxMs, h, sizeof h);
-    c[0] = 0;
-    if (loopMaxCtx & MV_WEB) strcat_P(c, PSTR(", página"));
-    if (loopMaxCtx & MV_HIST) strcat_P(c, PSTR(", histórico"));
-    if (loopMaxCtx & MV_WS) strcat_P(c, PSTR(", conexão do WS"));
-    if (loopMaxCtx & MV_TELA) strcat_P(c, PSTR(", desenho"));
-    if (loopMaxRota[0]) j.fmt(PSTR("loop_max"), PSTR("%s em %s (%s; %s)"), u, h, c[0] ? c + 2 : "só o loop", loopMaxRota);
-    else j.fmt(PSTR("loop_max"), PSTR("%s em %s (%s)"), u, h, c[0] ? c + 2 : "só o loop");
+    char u[16], h[20], c[64]; tempo(loopMaxUs, u, sizeof u); horaEvento(loopMaxT, loopMaxMs, h, sizeof h);
+    contextoTxt(loopMaxCtx, c, sizeof c);
+    j.fmt(PSTR("loop_max"), PSTR("%s em %s (%s%s%s)"), u, h, c, loopMaxRota[0] ? "; " : "", loopMaxRota);
   }
   {
     char u[16]; tempo(desenhoUs, u, sizeof u);
@@ -3494,6 +3369,9 @@ static void apiStatus() {
   }
   j.num(PSTR("cpu_mhz"), cpuMhz);
   if (DIAG) j.num(PSTR("cpu_medida"), cpuMedidaMhz());   // 0.7.9: Diagnóstico
+}
+
+static void __attribute__((noinline)) statusRede(EnvioJson& j) {
   // Rede
   j.textoP(PSTR("wifi"), wifiTestando ? PSTR("testando a nova rede") : modoAP ? PSTR("sem rede: rede de configuração BTC-Clock ligada") :
                    WiFi.status() != WL_CONNECTED ? PSTR("desconectado") :
@@ -3523,7 +3401,7 @@ static void apiStatus() {
       // a cada leitura/escrita: sem cabeçalhos TCP/IP (~+10%), sem a página web e o NTP (48 B por hora).
     char a[16], b[16], c[16];
     uint64_t rx = tls.bytesRx + dnsBytesRx, tx = tls.bytesTx + dnsBytesTx;
-    uint32_t seg = millis() / 1000;
+    uint32_t seg = (uint32_t)(micros64() / 1000000ULL);
     volume(rx, a, sizeof a); volume(tx, b, sizeof b);
     if (seg >= 600) { volume(rx * 3600 / seg, c, sizeof c); j.fmt(PSTR("trafego"), PSTR("recebidos %s · enviados %s · média %s/h recebidos"), a, b, c); }
     else j.fmt(PSTR("trafego"), PSTR("recebidos %s · enviados %s"), a, b);
@@ -3540,6 +3418,9 @@ static void apiStatus() {
     j.fmt(PSTR("ntp_det"), PSTR("%lu %s · última há %s"), (unsigned long)ntpSincronias, ntpSincronias == 1 ? "sincronia" : "sincronias", u);
   } else j.textoP(PSTR("ntp_det"), PSTR("ainda não sincronizado"));
   }
+}
+
+static void __attribute__((noinline)) statusTela(EnvioJson& j) {
   // Flash
   uint32_t livre = ESP.getFreeSketchSpace();
   { char a[16]; bytesTxt(ESP.getSketchSize(), a, sizeof a); j.texto(PSTR("sketch"), a); }   // 0.5.7: sem a linha "Volta à 1.1.8" (Leon)
@@ -3564,6 +3445,9 @@ static void apiStatus() {
   }
   j.num(PSTR("prot_liga"), protLiga);
   j.num(PSTR("prot_min"), protMin);
+}
+
+static void __attribute__((noinline)) statusAtualizacao(EnvioJson& j) {
   // 0.7.2: atualização
   {
     j.textoP(PSTR("atu_estado"), atuEstado == AT_EM_DIA ? PSTR("em_dia") : atuEstado == AT_NOVA ? PSTR("nova") :
@@ -3607,6 +3491,9 @@ static void apiStatus() {
       else j.fmt(PSTR("atu_auto_txt"), PSTR("instalação automática da %s entre 02:00 e 05:00"), atuM.versao);
     }
   }
+}
+
+static void __attribute__((noinline)) statusConfig(EnvioJson& j) {
   // Configuração salva
   uint32_t ca = crcAtual();
   bool igual = cfgExiste ? ca == cfgCrcSalvo : ca == cfgCrcPadrao;
@@ -3620,6 +3507,17 @@ static void apiStatus() {
   else j.textoP(PSTR("cfg_det"), PSTR("nenhuma gravação"));
   }
   j.num(PSTR("cfg_igual"), igual);
+}
+
+static void apiStatus() {
+  if (!autorizado()) return;
+  server.sendHeader(F("Cache-Control"), F("no-store"));
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, "application/json", "");
+  EnvioJson j;
+  uint32_t agora = millis();
+  statusCotacao(j, agora); statusWs(j, agora); statusGraficos(j, agora); statusTlsDns(j); statusSistema(j);
+  statusRede(j); statusTela(j); statusAtualizacao(j); statusConfig(j);
   j.fim();
 }
 
@@ -3663,8 +3561,8 @@ static void apiBrilho() {
 static uint32_t rodizioLogMs = 0;          // 0.6.0: duração mudada, ainda não registrada
 static void registrarRodizio() {
   rodizioLogMs = 0;
-  registrarD("rodízio: Principal %s %u s%s, Gráficos %s %u s cada", ligaPrincipal ? "ligada" : "desligada", durPrincipalS,
-            intercalar ? " (entre cada gráfico)" : "", ligaGrafico ? "ligados" : "desligados", durGraficoS);
+  registrarD("rodízio: Principal %u s%s, Gráficos %u s%s%s", durPrincipalS, ligaPrincipal ? "" : " (desligada)",
+             durGraficoS, ligaGrafico ? "" : " (desligados)", intercalar ? ", intercalados" : "");
 }
 static void registrarRodizioPendente() { if (rodizioLogMs) registrarRodizio(); }
 
@@ -3681,13 +3579,13 @@ static void apiRodizio() {
   if (a < 1 || a > 3600 || b < 1 || b > 3600) { responder(400, "principal e grafico: 1 a 3600 s"); return; }
   if (!lp && !lg) { responder(400, "deixe pelo menos uma tela ligada"); return; }
   bool mudouTela = lp != ligaPrincipal || lg != ligaGrafico || it != intercalar;
-  if (vd != varDia) { escolherVarDia(vd); registrarD("Principal: variação %s", vd ? "no dia (desde 00:00)" : "de 24 h"); }
+  if (vd != varDia) { escolherVarDia(vd); registrarD("Principal: variação %s", vd ? "no dia" : "de 24 h"); }
   intercalar = it;
   durPrincipalS = (uint16_t)a;
   durGraficoS = (uint16_t)b;
   ligaPrincipal = lp;
   if (lg && !ligaGrafico) { marcarHistorico(); histFalhasSeguidas = 0; proximoHistMs = millis(); chaveGrafico[0] = 0; }
-  ligaGrafico = lg;                        // o WebSocket se ajusta sozinho (vigiarWs: "telas mudaram")
+  ligaGrafico = lg;                        // o WebSocket se ajusta sozinho (vigiarWs)
   if (mudouTela) passoRodizio = 0xFF;      // 0.6.5: recomeça a sequência
   trocaTelaMs = millis();
   redesenhar = true;
@@ -3698,13 +3596,12 @@ static void apiRodizio() {
   responder(200, "ok");
 }
 
-// --- fase 4: salvar, padrão, senha, Wi-Fi, proteção de tela ---
+// --- Salvar, padrão, senha, Wi-Fi, proteção de tela ---
 static void apiSalvar() {
   if (!autorizado()) return;
-  registrar("Salvar pedido pela página (%s)", server.client().remoteIP().toString().c_str());   // 0.6.9
   // 0.8.6: nada mudou desde a última gravação: não gasta uma posição da flash
   if (cfgExiste && !cfgErro[0] && crcAtual() == cfgCrcSalvo) {
-    registrar("configuração já estava salva: nada gravado");   // 0.8.7
+    registrar("configuração: já estava salva");   // 0.8.7
     responder(200, "já estava salva");
     return;
   }
@@ -3716,7 +3613,6 @@ static void apiSalvar() {
 static void apiPadrao() {
   if (!autorizado()) return;
   if (wifiTestando) { responder(409, "há uma troca de rede em teste (até 25 s); tente de novo depois"); return; }   // 0.6.9
-  registrar("Restaurar padrão pedido pela página (%s)", server.client().remoteIP().toString().c_str());
   CfgResultado r = setorConfere() ? cfgApagarTudo(FLASH_CFG) : CFG_ERRO_LER;
   if (r != CFG_OK) { server.send(500, F("text/plain; charset=utf-8"), cfgTexto(r)); return; }
   partidaAposApagar();                     // 0.6.9: o registro de partidas zerou junto
@@ -3724,7 +3620,7 @@ static void apiPadrao() {
   aplicarConfig(p, false);                 // gera a senha aleatória nova (senhaNaoVista: também na tela)
   cfgExiste = false; cfgSeq = 0; cfgSlot = -1; cfgCrcSalvo = 0; wifiTesteResultado[0] = 0;
   atuSalvoT = 0; memset(atuSalvoVer, 0, 3);   // 0.8.3: apagados junto (a RTC continua valendo até faltar energia)
-  registrar("configuração de fábrica restaurada (senha nova aleatória; Wi-Fi do SDK/original)");
+  registrar("configuração de fábrica restaurada (por %s)", server.client().remoteIP().toString().c_str());
   r = salvarConfig();                      // a senha nova precisa sobreviver ao reinício
   if (modoAP) apReconfigurarEm = millis() + 1500;
   if (r == CFG_OK) server.send(200, F("text/plain; charset=utf-8"), senhaWeb);   // a página mostra para guardar
@@ -3746,12 +3642,12 @@ static void apiSenha() {
     senhaNaoVista = false;                 // quem pediu está vendo na página
     CfgResultado r = salvarConfig();
     if (r == CFG_OK) {
-      registrar("senha aleatória nova gerada pela página");
+      registrar("senha: nova, gerada pela página");
       if (modoAP) apReconfigurarEm = millis() + 1500;
       server.send(200, F("text/plain; charset=utf-8"), senhaWeb);
     } else {
       strlcpy(senhaWeb, antes, sizeof senhaWeb); senhaNaoVista = naoVistaAntes;
-      registrar("senha aleatória NÃO trocada: %s", cfgTexto(r));
+      registrar("senha: NÃO trocada (%s)", cfgTexto(r));
       snprintf_P(trabalho, sizeof trabalho, PSTR("senha NÃO trocada (%s); continua a atual"), cfgTexto(r));
       server.send(500, F("text/plain; charset=utf-8"), trabalho);
     }
@@ -3764,7 +3660,7 @@ static void apiSenha() {
   if (!senhaCabeNaTela(n.c_str())) { responder(400, "senha larga demais para aparecer inteira na tela do relógio; use menos caracteres"); return; }
   strlcpy(senhaWeb, n.c_str(), sizeof senhaWeb);
   senhaNaoVista = false;
-  registrar("senha da web, da OTA e da rede BTC-Clock trocada");
+  registrar("senha: trocada pela página");
   CfgResultado r = salvarConfig();
   if (modoAP) apReconfigurarEm = millis() + 1500;
   if (r == CFG_OK) responder(200, "senha trocada e salva");
@@ -3783,6 +3679,8 @@ static void jsonEsc(char* d, size_t n, const char* s) {
 static void apiRedes() {                  // procura redes (~2 s; a cotação espera)
   if (!autorizado()) return;
   int n = WiFi.scanNetworks(false, false);
+  webEnvioMs = millis() | 1;               // 0.8.8: o prazo da resposta conta depois da busca
+  if (n < 0) { responder(503, "a busca de redes falhou; tente de novo"); return; }
   server.sendHeader(F("Cache-Control"), F("no-store"));
   server.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server.send(200, F("application/json"), "");
@@ -3809,7 +3707,7 @@ static void apiWifi() {
     ssidCfg[0] = passCfg[0] = 0;
     wifiTrocaT = 0;
     wifiTesteResultado[0] = 0;
-    registrar("Wi-Fi: rede configurada esquecida (vale a do SDK/original)");
+    registrar("Wi-Fi: rede configurada esquecida");
     CfgResultado r = salvarConfig();
     if (r == CFG_OK) responder(200, "rede esquecida; vale a do SDK/original na próxima conexão");
     else server.send(500, F("text/plain; charset=utf-8"), cfgTexto(r));
@@ -3824,7 +3722,7 @@ static void apiWifi() {
   wifiTestando = true;
   wifiTesteDesdeMs = millis();
   snprintf_P(wifiTesteResultado, sizeof wifiTesteResultado, PSTR("testando %s..."), testeSsid);
-  registrarD("Wi-Fi: testando a rede %s (até 25 s)", testeSsid);
+  registrarD("Wi-Fi: testando %s", testeSsid);
   responder(200, "testando a nova rede por até 25 s; se não conectar, volta à anterior");
   server.client().flush();
   delay(50);                               // a resposta sai antes de a conexão cair
@@ -3843,7 +3741,7 @@ static void apiProtecao() {
   protLiga = server.hasArg(F("liga")) ? server.arg(F("liga")) != "0" : protLiga;
   protMin = (uint16_t)m;
   agendarProtecao();
-  registrarD("proteção de tela: %s, a cada %ld min", protLiga ? "ligada" : "desligada", m);
+  registrarD("proteção de tela: %s, %ld min", protLiga ? "ligada" : "desligada", m);
   responder(200, "ok");
 }
 
@@ -3853,7 +3751,7 @@ static void apiInstalar() {                // 0.7.4: POST; 0.7.9: variante=1 tro
     if (ESTAVEL) { responder(409, "na Estável a volta ao Desenvolvimento é manual: grave o BTC_Clock_x.y.z_dev.bin pela página Atualizar firmware"); return; }
     if (WiFi.status() != WL_CONNECTED || modoAP || wifiTestando) { responder(409, "sem Wi-Fi"); return; }
     atuInstalarVar = true;
-    registrar("atualização: passagem à Estável pedida pela página (%s)", server.client().remoteIP().toString().c_str());
+    registrar("atualização: Estável pedida pela página (%s)", server.client().remoteIP().toString().c_str());
     responder(200, "reiniciando para instalar a Estável");
     reiniciarEm = 0;
     atuInstalarEm = millis() | 1;
@@ -3875,17 +3773,16 @@ static void apiAtualizacao() {
     if (atuPendente || atuVerificando) { responder(200, "verificação já em andamento"); return; }
     if (WiFi.status() != WL_CONNECTED || modoAP) { responder(409, "sem Wi-Fi: não dá para verificar agora"); return; }
     atuPendente = atuManual = true; atuSorteioMs = 0;
-    registrarD("atualização: verificação pedida pela página (%s)", server.client().remoteIP().toString().c_str());
     responder(200, "verificando…");
     return;
   }
   if (server.hasArg(F("liga"))) {
     atuLiga = server.arg(F("liga")) != "0";
-    registrarD("atualização: verificação semanal %s", atuLiga ? "ligada" : "DESLIGADA");
+    registrarD("atualização: verificação semanal %s", atuLiga ? "ligada" : "desligada");
   }
   if (server.hasArg(F("auto"))) {
     atuAuto = server.arg(F("auto")) != "0";
-    registrarD("atualização: automática %s", atuAuto ? "ligada (versão nova instalada entre 02:00 e 05:00)" : "desligada");
+    registrarD("atualização: automática %s", atuAuto ? "ligada" : "desligada");
   }
   responder(200, "ok");
 }
@@ -3900,7 +3797,7 @@ static void apiCpu() {
   preloop_update_frequency();
   aplicarBrilho(brilho);                   // limite de 50% a 160 MHz
   stLoop.zerar(); stDesenho.zerar(); stHandshake.zerar(); stHandshakeHist.zerar(); loopUltimo = 0;   // desempenho: medir na frequência nova
-  registrarD("CPU: %u MHz (medida %u MHz)", cpuMhz, cpuMedidaMhz());
+  registrarD("CPU: %u MHz", cpuMhz);
   if (wsAberto) quedaWs(PSTR("troca da CPU"), QuedaWs::PEDIDA);
   wsTentativas = 0;
   wsProximaMs = millis();
@@ -4039,7 +3936,7 @@ static void apiDns() {
   char a[16], b[16], m[120];
   textoIp(novo, a, sizeof a);
   if (!ok) {
-    registrarD("DNS: %s não respondeu ao teste; mantido o anterior", a);
+    registrarD("DNS: %s não respondeu; mantido o anterior", a);
     snprintf_P(m, sizeof m, PSTR("%s não respondeu em %u,%u s: mantido o anterior"), a, DNS_PRAZO_MS / 1000, DNS_PRAZO_MS % 1000 / 100);
     server.send(502, F("text/plain; charset=utf-8"), m);
     return;
@@ -4048,7 +3945,7 @@ static void apiDns() {
   dnsPrincipal = novo;
   dnsDhcp = dh;
   ajustarServidoresDns(true);
-  registrarD("DNS: principal %s (teste: %s em %lu ms)", a, b, (unsigned long)ms);
+  registrarD("DNS: principal %s", a);
   snprintf_P(m, sizeof m, PSTR("%s respondeu em %lu ms (%s = %s); em uso"), a, (unsigned long)ms, HOSTS_HIST[0], b);
   server.send(200, F("text/plain; charset=utf-8"), m);
 }
@@ -4057,7 +3954,7 @@ static void apiDns() {
 // (multipart, campo do arquivo, Update.begin com o espaço livre), mais a recusa de pedidos de outro site e
 // sem o "Access-Control-Allow-Origin: *" que ela mandava. A senha e a origem são conferidas no começo do
 // envio (os cabeçalhos já chegaram); sem elas nada é gravado.
-static bool otaOk = false, otaOutroSite = false;
+static bool otaOk = false;
 static char otaErro[64];
 // 0.7.0: o mesmo firmware não é gravado de novo. Cada pedaço é comparado com a flash do firmware atual;
 // se o arquivo inteiro for igual (mesmo tamanho e mesmos bytes), a gravação é descartada no fim.
@@ -4069,11 +3966,10 @@ static void otaDados() {
   if (u.status == UPLOAD_FILE_START) {
     memVolta |= MV_WEB; strcpy_P(webRota, PSTR("POST /update"));
     otaErro[0] = 0; otaIgual = true; otaJaInstalado = false; otaRecebido = 0;
-    otaOutroSite = !origemOk();
-    otaOk = !otaOutroSite && server.authenticate(ADMIN_USER, senhaWeb);
+    otaOk = origemOk() && server.authenticate(ADMIN_USER, senhaWeb);
     if (!otaOk) return;
     registrar("OTA: recebendo %.40s", u.filename.c_str());
-    uint32_t max = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
+    uint32_t max = ESP.getFreeSketchSpace() & 0xFFFFF000;   // 0.8.8: o mesmo limite que a página mostra (eram 4 KB a menos)
     if (!Update.begin(max, U_FLASH)) strlcpy(otaErro, Update.getErrorString().c_str(), sizeof otaErro);
   } else if (!otaOk || otaErro[0]) {
     // 0.8.6: também no fim normal do envio: sem o end(), o Updater seguia "em uso" e recusava a gravação
@@ -4101,16 +3997,19 @@ static void otaDados() {
 
 static void otaFim() {
   memVolta |= MV_WEB;
-  if (otaOutroSite) { recusarOutroSite(); return; }
-  if (!otaOk) { server.requestAuthentication(BASIC_AUTH, FW_NOME); return; }
+  // 0.8.8: confere de novo neste pedido. Um POST sem arquivo não passa pelo otaDados e valia o resultado do anterior
+  bool recebido = otaOk; otaOk = false;
+  if (!origemOk()) { recusarOutroSite(); return; }
+  if (!server.authenticate(ADMIN_USER, senhaWeb)) { server.requestAuthentication(BASIC_AUTH, FW_NOME); return; }
+  if (!recebido) { responder(400, "nenhum arquivo recebido"); return; }
   if (otaErro[0] || Update.hasError()) {
     if (!otaErro[0]) strcpy_P(otaErro, PSTR("erro na gravação"));
-    registrar("OTA: não gravado (%s); o firmware atual continua", otaErro);
+    registrar("OTA: não gravado (%s)", otaErro);
     snprintf_P(trabalho, sizeof trabalho, PSTR("Nada foi gravado: %s. O firmware atual continua."), otaErro);
     server.send(otaJaInstalado ? 409 : 500, F("text/plain; charset=utf-8"), trabalho);
     return;
   }
-  registrar("OTA: firmware novo gravado; reiniciando");
+  registrar("OTA: gravado; reiniciando");
   atuInstMsg[0] = ATU_MSG_PAGINA;          // 0.8.2: completada na próxima partida
   strlcpy(atuInstMsg + 1, FW_VERSAO FW_VAR, sizeof atuInstMsg - 1);
   atuGuardarMsg();
@@ -4125,7 +4024,7 @@ static void otaFim() {
 static void apiReiniciar() {
   if (!autorizado(true)) return;
   responder(200, "reiniciando");
-  registrar("reinício pedido pela web");
+  registrar("reinício pedido pela página");
   reiniciarEm = millis() + 500;
 }
 
@@ -4206,7 +4105,7 @@ static void apiZerar() {
   stFrag.zerar(); fragMaxT = fragMaxMs = 0; loopMaxUs = loopMaxT = loopMaxMs = 0; loopMaxCtx = 0; loopMaxRota[0] = 0;   // 0.6.5
   blocoMin = UINT32_MAX; fragMax = 0; silencioMaxMs = 0; historicoMsMax = 0; loopUltimo = 0;
   blocoMinVisto = UINT32_MAX; blocoMinT = blocoMinMs = 0; blocoLogAbaixo = MEM_LIMITE_LOG;   // 0.6.4
-  registrarD("estatísticas do diagnóstico zeradas");
+  registrarD("Diagnóstico zerado");
   responder(200, "ok");
 }
 
@@ -4222,13 +4121,9 @@ static void horaEvento(uint32_t t, uint32_t ms, char* out, size_t n) {
 static void __attribute__((noinline)) registrarMemoria(PGM_P oque, uint32_t v) {
   char a[16], b[16], c[16];
   kb(v, a, sizeof a); kb(ESP.getFreeHeap(), b, sizeof b); kb(ESP.getMaxFreeBlockSize(), c, sizeof c);
-  char ctx[40]; ctx[0] = 0;
-  if (memVolta & MV_WEB) strcat_P(ctx, PSTR(", página"));
-  if (memVolta & MV_HIST) strcat_P(ctx, PSTR(", histórico"));
-  if (memVolta & MV_WS) strcat_P(ctx, PSTR(", conexão do WS"));
+  char ctx[64]; contextoTxt(memVolta, ctx, sizeof ctx);
   char o[16]; strncpy_P(o, oque, sizeof o); o[sizeof o - 1] = 0;
-  registrarD("memória: %s novo %s (agora %s, bloco %s); volta com %s; WS %s", o, a, b, c,
-            ctx[0] ? ctx + 2 : "só o loop", wsAberto ? "aberto" : "fechado");
+  registrarD("memória: %s %s (livre %s, bloco %s; %s)", o, a, b, c, ctx);
 }
 
 static void vigiarMemoria() {
@@ -4403,7 +4298,7 @@ static bool instalar() {
       if (r < 0) { host = GH_HOST; atuCaminhoBin(cam); }       // link vencido: de novo pelo github.com
       if (++tent >= ATU_TENTATIVAS) { falhou = true; break; }
       refeitos++;
-      registrarD("atualização: pedaço em %lu falhou (%s); tentativa %u", (unsigned long)off, atuErro, tent + 1);
+      registrarD("atualização: falha em %lu B (%s); tentativa %u", (unsigned long)off, atuErro, tent + 1);
       delay(1000UL * tent);
     }
     tls.stop();
@@ -4414,8 +4309,7 @@ static bool instalar() {
     telaAtu("Conferindo a gravação...", "Não desligue o relógio");
     if (!atuReler(byte2, ped)) break;
     if (!Update.end()) { atuErroP(PSTR("Update.end: %s"), Update.getErrorString().c_str()); break; }
-    registrar("atualização: %lu B em %lu pedidos (%lu refeitos), %lu s", (unsigned long)atuM.tamanho, (unsigned long)pedidos,
-              (unsigned long)refeitos, (unsigned long)((millis() - t0) / 1000));
+    registrar("atualização: baixada, %lu pedidos (%lu refeitos), %lu s", (unsigned long)pedidos, (unsigned long)refeitos, (unsigned long)((millis() - t0) / 1000));
     ok = true;
   } while (false);
   tls.stop();
@@ -4470,7 +4364,6 @@ static void vigiarAutomatica() {
   if (dia == atuAutoDia) return;
   atuAutoDia = dia;
   rtcGravar(25, dia);
-  registrar("atualização automática: instalando %s", atuM.versao);
   atuInstalarAuto = true;
   atuInstalarEm = millis() | 1;
 }
@@ -4479,7 +4372,7 @@ static void vigiarAutomatica() {
 static void pedirInstalacao() {
   rtcGravar(6, atuInstalarVar ? RTC_ATU_VAR_E : atuInstalarAuto ? RTC_ATU_AUTO : RTC_ATU_PEDIDO);
   if (atuInstalarVar) registrar("atualização: reiniciando para instalar a Estável");
-  else registrar("atualização: reiniciando para instalar %s", atuM.versao);
+  else registrar("atualização: reiniciando para instalar %s%s", atuM.versao, atuInstalarAuto ? " (automática)" : "");
   reiniciarPor(MR_ATU);
 }
 
@@ -4490,7 +4383,6 @@ static void vigiarTravas() {
   feito = true;
   if (!travasSeguidas) return;
   rtcGravar(4, 0);
-  registrarD("partida estável por 60 s: contagem de travamentos zerada (eram %lu)", (unsigned long)travasSeguidas);
   travasSeguidas = 0;
 }
 
@@ -4501,7 +4393,7 @@ static void gerarSenhaSeFaltar() {
   delay(20);
   gerarSenha(senhaWeb);
   senhaNaoVista = true; senhaTelaDesdeMs = millis();
-  registrar("senha aleatória nova gerada (mostrada na tela até o primeiro login)");
+  registrar("senha: nova, na tela até o primeiro acesso");
   salvarConfig();
 }
 
@@ -4537,7 +4429,7 @@ static void setupSeguro() {
   analogWrite(PINO_LUZ, 1023);
   iniciarTela();
   aplicarBrilho(brilho);
-  registrar("%s %s: MODO SEGURO (%lu travamentos seguidos antes de 60 s), partida %lu, reset: %s", FW_NOME, FW_VERSAO FW_VAR,
+  registrar("%s %s: MODO SEGURO após %lu travamentos, partida %lu, reset: %s", FW_NOME, FW_VERSAO FW_VAR,
             (unsigned long)travasSeguidas, (unsigned long)boots, ESP.getResetReason().c_str());
   telaSeguro();
   gerarSenhaSeFaltar();
@@ -4557,7 +4449,6 @@ static void setupSeguro() {
   rotasComuns();
   server.onNotFound([]() { responder(404, "não encontrado (modo seguro)"); });
   server.begin();
-  registrar("modo seguro: página mínima pronta");
 }
 
 static void loopSeguro() {
@@ -4603,7 +4494,7 @@ void setup() {
   if (motivoUltimo == MR_OTA || motivoUltimo == MR_ATU || motivoUltimo == MR_GIT_BOTAO || motivoUltimo == MR_GIT_AUTO) {
     if (atuInstMsg[0]) registrar("atualização: última instalação: %s", atuInstMsg);
   }
-  if (travasSeguidas) registrar("partida depois de um travamento (%lu seguido(s); %u levam ao modo seguro)",
+  if (travasSeguidas) registrar("travamento na partida anterior (%lu de %u para o modo seguro)",
                                 (unsigned long)travasSeguidas, TRAVAS_MODO_SEGURO);
 
   preloop_update_frequency();              // CPU salva já na partida (desenho e handshake mais rápidos)
@@ -4614,17 +4505,12 @@ void setup() {
     if (!deSntp) return;
     ntpSincronias++;
     ntpUltimaMs = millis();
-    if (!ntpOk) {
-      ntpOk = true;
-      if (ipDesdeMs) registrarD("NTP sincronizado (%lu s depois do IP)", (unsigned long)((desde(ipDesdeMs)) / 1000));
-      else registrarD("NTP sincronizado");
-    }
+    ntpOk = true;
   });
   ajustarServidoresDns();                  // antes do NTP (ver NTP1)
   configTime(FUSO, NTP1, NTP2, NTP3);
 
   iniciarWeb();
-  registrarD("servidor web pronto");
   redesenhar = true;
 }
 
@@ -4632,12 +4518,8 @@ void setup() {
 static void __attribute__((noinline)) registrarVoltaLonga(uint32_t dt) {
   if (voltaLongaLogMs && desde(voltaLongaLogMs) < 60000) return;
   voltaLongaLogMs = millis() | 1;
-  char u[16], c[48]; tempo(dt, u, sizeof u); c[0] = 0;
-  if (memVoltaAnterior & MV_WEB) strcat_P(c, PSTR(", página"));
-  if (memVoltaAnterior & MV_HIST) strcat_P(c, PSTR(", histórico"));
-  if (memVoltaAnterior & MV_WS) strcat_P(c, PSTR(", conexão do WS"));
-  if (memVoltaAnterior & MV_TELA) strcat_P(c, PSTR(", desenho"));
-  registrarD("volta longa %s (%s%s%s)", u, c[0] ? c + 2 : "só o loop", webRotaAnterior[0] ? "; " : "", webRotaAnterior);
+  char u[16], c[64]; tempo(dt, u, sizeof u); contextoTxt(memVoltaAnterior, c, sizeof c);
+  registrarD("volta longa: %s (%s%s%s)", u, c, webRotaAnterior[0] ? "; " : "", webRotaAnterior);
 }
 
 void loop() {

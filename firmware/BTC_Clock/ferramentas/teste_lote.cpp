@@ -103,7 +103,7 @@ static bool temDado = false;
 static uint32_t falhasSeguidas = 0;
 static int pedidosTicker = 0; static bool tickerFalha = false;
 typedef bool (*AoCorpo)(const char* p, size_t n, void* ctx);
-static bool httpGet(const char* host, const char* caminho, AoCorpo aoCorpo, void* ctx, bool, const char*) {
+static bool httpGet(const char* host, const char* caminho, AoCorpo aoCorpo, void* ctx, bool) {
   pedidosTicker++; pedidos++;
   if (tickerFalha) { falhasSeguidas++; return false; }
   tls.aberta = true;

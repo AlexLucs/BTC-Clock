@@ -2,7 +2,18 @@
 // Quando falta espaço, as linhas mais antigas saem inteiras. Sem Arduino (testado no PC).
 #pragma once
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
+
+// 0.8.8: tamanho sem o pedaço de um caractere UTF-8 que o corte de um texto (snprintf) deixou no fim
+static inline size_t inteiroUtf8(const char* s, size_t n) {
+  size_t i = n, cont = 0;
+  while (i && ((uint8_t)s[i - 1] & 0xC0) == 0x80) { i--; cont++; }
+  if (!i) return n;
+  uint8_t c = (uint8_t)s[i - 1];
+  size_t quer = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+  return cont < quer ? i - 1 : n;
+}
 
 template <size_t CAP>
 struct AnelTexto {
