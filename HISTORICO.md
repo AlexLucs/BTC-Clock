@@ -2,6 +2,10 @@
 
 Da versão mais nova para a mais antiga. Até a 0.8.7 estas notas ficavam no começo do `BTC_Clock.ino`.
 
+## Próxima versão (ainda não lançada)
+
+- Ícone do relógio na aba do navegador, na página principal e na /update. É um desenho SVG dentro do próprio HTML: sem arquivo, rota nem pedido a mais.
+
 ## 0.8.8
 
 - Revisão completa do código.
