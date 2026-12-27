@@ -5,6 +5,10 @@ Da versão mais nova para a mais antiga. Até a 0.8.7 estas notas ficavam no com
 ## Próxima versão (ainda não lançada)
 
 - Ícone do relógio na aba do navegador, na página principal e na /update. É um desenho SVG dentro do próprio HTML: sem arquivo, rota nem pedido a mais.
+- Log: cabe mais no mesmo espaço. A hora de cada linha ocupa 5 bytes, e não 17 (na página nada muda); "DNS: sem resposta" e "volta longa" por causa da rede saem uma vez por queda; servidores sem o domínio.
+- Log: a volta do WebSocket diz quanto durou a queda, quantas tentativas falharam e por quê ("WS: voltou em 2 min 3 s, 7 falhas (última: HTTP 307 para …)").
+- Redirecionamento na conexão do WebSocket: "Último erro" mostra o destino.
+- Corrigido: uma tentativa sem resposta podia repetir em "Último erro" a resposta de uma tentativa anterior.
 
 ## 0.8.8
 
