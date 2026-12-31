@@ -33,7 +33,7 @@ static void marcarHistorico() { precisaHistorico = true; }   // 0.6.5: no firmwa
 static bool silencioPausado = false;   // 0.6.6
 static uint8_t histFalhasSeguidas = 0; static uint32_t proximoHistMs = 0;
 static uint32_t wsDesdeMs = 0, wsMaiorConexaoS = 0, wsQuedas = 0, wsProximaMs = 0, wsTentativas = 0;
-static uint32_t wsConexoes = 0; static uint8_t dnsNoLog = 0; static char wsMotivoQueda[48] = "-", ultimoErro[112] = "erro";
+static uint32_t wsConexoes = 0; static uint8_t dnsNoLog = 0, dnsPular = 0; static char wsMotivoQueda[48] = "-", ultimoErro[112] = "erro";
 #define DIAG true
 #define strncmp_P strncmp
 #include "../anel.h"

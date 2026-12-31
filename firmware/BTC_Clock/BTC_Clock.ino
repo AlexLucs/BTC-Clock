@@ -376,6 +376,7 @@ static uint32_t heapMinVisto = UINT32_MAX, heapMinT = 0, heapMinMs = 0, heapLogA
 static uint32_t blocoMinVisto = UINT32_MAX, blocoMinT = 0, blocoMinMs = 0, blocoLogAbaixo = MEM_LIMITE_LOG;
 static uint8_t  fragMax = 0;
 static Estat<64> stFrag(0, 1);             // 0.6.5: fragmentação, % (faixas de 1%, 0 a 63), 1 por segundo
+static uint32_t rssiMinT = 0, rssiMinMs = 0;   // hora do pior sinal
 static uint32_t fragMaxT = 0, fragMaxMs = 0;   // 0.6.5: hora da fragmentação máxima (como a do heap mínimo)
 // 0.6.5: volta do loop mais longa, com hora e o que aquela volta fez (MV_*)
 static uint32_t loopMaxUs = 0, loopMaxT = 0, loopMaxMs = 0;
@@ -1369,6 +1370,10 @@ static bool dnsDhcp = false;               // 0.7.6: principal = o DNS do DHCP d
 #define DNS_CFG_DHCP 0xFFFFFFFFUL          // 0.7.6: dnsIp salvo para "DHCP da rede" (versões antigas leem Quad9)
 static uint64_t dnsBytesRx = 0, dnsBytesTx = 0;   // 0.6.0: tráfego do DNS próprio (UDP, sem cabeçalhos)
 static uint32_t dnsPeloPrincipal = 0, dnsPeloRoteador = 0, dnsPeloUltimoIp = 0, dnsFalhas = 0, dnsUltimoMs = 0;
+// Numa queda, esperar os dois DNS a cada tentativa parava o relógio 3 s a mais. Depois de uma falha, as
+// próximas DNS_PULAR consultas de um servidor com IP conhecido vão direto a ele; a seguinte pergunta de novo.
+#define DNS_PULAR 2
+static uint8_t dnsPular = 0;               // zera quando um DNS responde, muda ou o WebSocket conecta
 
 // Nome dos DNS públicos conhecidos (diagnóstico); nullptr = desconhecido
 static PGM_P nomeDns(const IPAddress& a) {
@@ -1384,13 +1389,14 @@ static PGM_P nomeDns(const IPAddress& a) {
   return nullptr;
 }
 
-static void esquecerDnsRede() { dnsRoteador = IPAddress(); dnsAplicado = IPAddress(); }   // 0.7.6
+static void esquecerDnsRede() { dnsRoteador = IPAddress(); dnsAplicado = IPAddress(); dnsPular = 0; }   // 0.7.6
 
 static void textoIp(const IPAddress& a, char* b, size_t n) { snprintf_P(b, n, PSTR("%u.%u.%u.%u"), a[0], a[1], a[2], a[3]); }
 
 // O DHCP entrega o DNS do roteador (de novo a cada renovação): guarda-o e põe o principal na frente.
 // Vale para o resto do sistema (NTP), que usa o DNS do lwIP. forcar = o principal acabou de mudar.
 static void ajustarServidoresDns(bool forcar) {
+  if (forcar) dnsPular = 0;
   if (WiFi.status() != WL_CONNECTED) return;
   IPAddress d0 = WiFi.dnsIP(0);
   ip_addr_t a;
@@ -1457,25 +1463,35 @@ static bool dnsNovoNoLog(uint8_t caso) {
   return novo;
 }
 
+// O tempo (stDns) é só das respostas: os prazos esgotados, contados à parte, viravam o valor típico
 static bool resolverHost(const char* host, IPAddress& ip) {
   uint32_t t0 = millis();
+  uint32_t ultimo = ipHost[indiceHost(host)];
+  if (dnsPular && ultimo) {
+    dnsPular--;
+    dnsPeloUltimoIp++;
+    ip = IPAddress(ultimo);
+    return true;
+  }
   if (consultarDns(dnsPrincipal, host, ip)) {
     dnsPeloPrincipal++;
     dnsNoLog = 0;
   } else if (dnsRoteador.isSet() && dnsRoteador != dnsPrincipal && consultarDns(dnsRoteador, host, ip)) {
     dnsPeloRoteador++;
     if (dnsNovoNoLog(1)) registrarD("DNS: o principal não respondeu; usado o da rede");
-  } else if (ipHost[indiceHost(host)]) {
-    ip = IPAddress(ipHost[indiceHost(host)]);
+  } else {
+    dnsPular = DNS_PULAR;
+    if (!ultimo) {
+      dnsFalhas++;
+      erro("DNS sem resposta para %s", host);
+      return false;
+    }
+    ip = IPAddress(ultimo);
     dnsPeloUltimoIp++;
     if (dnsNovoNoLog(2)) registrarD("DNS: sem resposta; usado o último IP de %.*s", CURTO(host));
-  } else {
-    dnsFalhas++;
-    dnsUltimoMs = millis() - t0;
-    stDns.add((int32_t)dnsUltimoMs);
-    erro("DNS sem resposta para %s", host);
-    return false;
+    return true;
   }
+  dnsPular = 0;
   dnsUltimoMs = millis() - t0;
   stDns.add((int32_t)dnsUltimoMs);
   return true;
@@ -2124,6 +2140,7 @@ static void wsNaoConectou() {
 
 // Conectou: a volta de uma queda sai com a duração, as falhas e a última causa; o servidor, só se mudou
 static void __attribute__((noinline)) wsConectou() {
+  dnsPular = 0;
   if (!DIAG) return;
   bool primeira = wsConexoes == 1;
   if (wsFora || primeira) {
@@ -3476,7 +3493,10 @@ static void __attribute__((noinline)) statusRede(EnvioJson& j) {
   j.num(PSTR("rssi"), WiFi.RSSI());
   if (DIAG) {                             // 0.7.9: Diagnóstico: rede
   if (stRssi.vazio()) j.textoP(PSTR("rssi_dist"), PSTR("-"));
-  else j.fmt(PSTR("rssi_dist"), PSTR("P50 %ld dBm · pior %ld dBm"), (long)stRssi.quantil(500), (long)stRssi.minv);
+  else {
+    char h[20]; horaEvento(rssiMinT, rssiMinMs, h, sizeof h);
+    j.fmt(PSTR("rssi_dist"), PSTR("P50 %ld dBm · pior %ld dBm (%s)"), (long)stRssi.quantil(500), (long)stRssi.minv, h);
+  }
   { char d2[24]; duracao(silencioMaxMs / 1000, d2, sizeof d2); j.texto(PSTR("silencio_max"), d2); }
   if (historicoMsMax) { char a[16], b[16]; tempo(historicoMs * 1000, a, sizeof a); tempo(historicoMsMax * 1000, b, sizeof b);
     j.fmt(PSTR("historico_tempo"), PSTR("último %s · máx %s"), a, b); }
@@ -4162,6 +4182,12 @@ static void iniciarWeb() {
 // ---------------------------------------------------------------------------
 // setup / loop
 // ---------------------------------------------------------------------------
+static void notarSinal(int32_t v) {
+  if (!DIAG) return;
+  if (stRssi.vazio() || v < stRssi.minv) { rssiMinT = agoraParede(); rssiMinMs = millis() | 1; }
+  stRssi.add(v);
+}
+
 // Amostras de 1 s: alimentação, heap, maior bloco, fragmentação e sinal. A leitura da
 // alimentação leva ~0,1 ms; 1 vez por segundo não atrapalha o Wi-Fi.
 static void amostrar() {
@@ -4175,7 +4201,7 @@ static void amostrar() {
   stFrag.add(f);                           // 0.6.5: P50
   if (f > fragMax || (f && !fragMaxMs)) { fragMaxT = agoraParede(); fragMaxMs = millis() | 1; }   // 0.6.5: hora do máximo
   if (f > fragMax) fragMax = f;
-  if (WiFi.status() == WL_CONNECTED) stRssi.add(WiFi.RSSI());
+  if (WiFi.status() == WL_CONNECTED) notarSinal(WiFi.RSSI());
 }
 
 static void apiZerar() {

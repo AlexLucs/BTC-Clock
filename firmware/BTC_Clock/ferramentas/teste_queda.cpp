@@ -10,6 +10,7 @@
 #include <strings.h>
 #include <string>
 #include "../anel.h"
+#include "../estat.h"
 #define PROGMEM
 #define PSTR(s) (s)
 #define PGM_P const char*
@@ -47,8 +48,10 @@ struct IPAddress { uint32_t v = 0; IPAddress(uint32_t x = 0) : v(x) {} bool isSe
 static IPAddress dnsPrincipal(9), dnsRoteador(1); static bool okPrincipal = true, okRoteador = false;
 static uint32_t ipHost[4] = {0, 0, 0, 0}; static uint8_t indiceHost(const char*) { return 0; }
 static uint32_t dnsPeloPrincipal, dnsPeloRoteador, dnsPeloUltimoIp, dnsFalhas, dnsUltimoMs;
-struct { void add(int32_t) {} } stDns;
-static bool consultarDns(const IPAddress& s, const char*, IPAddress& ip) { ip = 5; return s.v == 9 ? okPrincipal : okRoteador; }
+static Estat<40> stDns(2, 0); static Estat<36> stRssi(-100, 2);
+static int consultas = 0;
+static bool consultarDns(const IPAddress& s, const char*, IPAddress& ip) {
+  consultas++; ip = 5; bool ok = s.v == 9 ? okPrincipal : okRoteador; ms_ += ok ? 50 : 1500; return ok; }
 static bool silencioPausado, wsAberto; static uint8_t histFalhasSeguidas; static uint32_t proximoHistMs;
 static void marcarHistorico() {}
 static uint32_t wsDesdeMs, wsMaiorConexaoS, wsQuedas, wsProximaMs, wsTentativas, wsConexoes;
@@ -119,18 +122,45 @@ int main() {
   wsConexoes = 0; limpar(); ipHost[0] = 0; okPrincipal = okRoteador = false;
   for (int i = 0; i < 2; i++) { resolverHost(DS, ip); wsNaoConectou(); ms_ += 5000; }
   conectar();
-  e("WS: não conectou (DNS sem resposta para data-stream.binance.vision)\nWS: conectado a data-stream em 10 s, 2 falhas (última: DNS sem resposta)\n", "partida");
+  e("WS: não conectou (DNS sem resposta para data-stream.binance.vision)\nWS: conectado a data-stream em 13 s, 2 falhas (última: DNS sem resposta)\n", "partida");
 
   puts("-- DNS: uma vez por queda");
   limpar(); ipHost[0] = 7;
   for (int i = 0; i < 4; i++) resolverHost(DS, ip);
   e("DNS: sem resposta; usado o último IP de data-stream\n", "repetição não aparece");
-  okRoteador = true; resolverHost(DS, ip); okRoteador = false; resolverHost(DS, ip); okRoteador = true; resolverHost(DS, ip);
+  dnsPular = 0;   // aqui interessa só o log: consulta sempre
+  okRoteador = true; resolverHost(DS, ip); okRoteador = false; resolverHost(DS, ip); dnsPular = 0; okRoteador = true; resolverHost(DS, ip);
   e("DNS: sem resposta; usado o último IP de data-stream\nDNS: o principal não respondeu; usado o da rede\n", "cada caso uma vez, mesmo alternando");
   okPrincipal = true; resolverHost(DS, ip); okPrincipal = okRoteador = false; limpar(); resolverHost(DS, ip);
   e("DNS: sem resposta; usado o último IP de data-stream\n", "o principal respondeu: a falha seguinte aparece");
   conectar(); limpar(); resolverHost(DS, ip);
   e("DNS: sem resposta; usado o último IP de data-stream\n", "depois da volta do WebSocket também");
+
+  puts("-- DNS: na queda, direto ao último IP");
+  auto custo = [&]() { uint32_t t = millis(); consultas = 0; resolverHost(DS, ip); return millis() - t; };
+  okPrincipal = true; okRoteador = false; ipHost[0] = 7; dnsPular = 0; resolverHost(DS, ip); okPrincipal = false;
+  confere(custo() == 3000 && consultas == 2 && ip.v == 7, "1ª falha: consulta os dois e usa o último IP");
+  confere(custo() == 0 && custo() == 0 && !consultas && ip.v == 7, "as 2 tentativas seguintes não esperam o DNS");
+  confere(custo() == 3000 && consultas == 2, "depois consulta de novo");
+  custo(); custo(); okPrincipal = true;
+  confere(custo() == 50 && ip.v == 5 && custo() == 50 && consultas == 1, "o DNS voltou: IP novo e consulta normal");
+  okPrincipal = false; custo(); conectar();
+  confere(custo() == 3000, "depois da volta do WebSocket consulta sempre");
+  ipHost[0] = 0; confere(custo() == 3000 && consultas == 2, "sem IP conhecido, consulta mesmo na queda");
+  ipHost[0] = 7; dnsPular = 0;
+
+  puts("-- DNS: tempo só das respostas");
+  stDns.zerar(); okPrincipal = true; for (int i = 0; i < 22; i++) resolverHost(DS, ip);
+  okPrincipal = false; for (int i = 0; i < 20; i++) { dnsPular = 0; resolverHost(DS, ip); }
+  confere(stDns.n == 22 && stDns.maxv == 50 && dnsUltimoMs == 50, "22 respostas e 20 falhas: P50, máximo e último só das respostas");
+  ipHost[0] = 0; resolverHost(DS, ip); ipHost[0] = 7; confere(stDns.n == 22, "falha sem IP conhecido também fica fora");
+  dnsPular = 0;
+
+  puts("-- pior sinal com a hora");
+  parede = 1000; notarSinal(-43); confere(rssiMinT == 1000 && rssiMinMs, "a 1ª amostra tem hora");
+  parede = 2000; notarSinal(-43); confere(rssiMinT == 1000, "igual não muda a hora");
+  parede = 3000; notarSinal(-79); parede = 4000; notarSinal(-50); confere(rssiMinT == 3000 && stRssi.minv == -79, "a hora é a do pior");
+  parede = 0;
 
   puts("-- volta longa: uma por queda");
   auto longa = [](uint8_t mv) { ms_ += 61000; memVoltaAnterior = mv; registrarVoltaLonga(7380000); };

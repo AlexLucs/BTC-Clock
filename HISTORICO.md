@@ -8,6 +8,9 @@ Da versão mais nova para a mais antiga. Até a 0.8.7 estas notas ficavam no com
 - Log: cabe mais no mesmo espaço. A hora de cada linha ocupa 5 bytes, e não 17 (na página nada muda); "DNS: sem resposta" e "volta longa" por causa da rede saem uma vez por queda; servidores sem o domínio.
 - Log: a volta do WebSocket diz quanto durou a queda, quantas tentativas falharam e por quê ("WS: voltou em 2 min 3 s, 7 falhas (última: HTTP 307 para …)").
 - Redirecionamento na conexão do WebSocket: "Último erro" mostra o destino.
+- Queda da internet: depois de uma falha de DNS, as duas tentativas seguintes vão direto ao último IP conhecido, sem esperar 3 s pelo DNS.
+- Diagnóstico: hora do pior sinal do Wi-Fi.
+- Corrigido: "Tempo de resolução" do DNS contava as consultas sem resposta; agora são só as respostas (as falhas continuam em "Respostas por origem").
 - Corrigido: uma tentativa sem resposta podia repetir em "Último erro" a resposta de uma tentativa anterior.
 
 ## 0.8.8
