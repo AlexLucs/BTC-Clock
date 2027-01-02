@@ -10,6 +10,9 @@ Da versão mais nova para a mais antiga. Até a 0.8.7 estas notas ficavam no com
 - Redirecionamento na conexão do WebSocket: "Último erro" mostra o destino.
 - Queda da internet: depois de uma falha de DNS, as duas tentativas seguintes vão direto ao último IP conhecido, sem esperar 3 s pelo DNS.
 - Diagnóstico: hora do pior sinal do Wi-Fi.
+- Página: um pacote perdido no Wi-Fi para o relógio por no máximo 2 s (eram até 3 s): a resposta é cortada na primeira espera esgotada.
+- Página: com a aba escondida, não consulta o relógio; ao voltar, atualiza na hora.
+- Log: "envio lento cortado" no máximo uma vez por hora, com a conta dos outros, e sem a "volta longa" do mesmo corte. A hora do último aparece no Diagnóstico.
 - Corrigido: "Tempo de resolução" do DNS contava as consultas sem resposta; agora são só as respostas (as falhas continuam em "Respostas por origem").
 - Corrigido: uma tentativa sem resposta podia repetir em "Último erro" a resposta de uma tentativa anterior.
 

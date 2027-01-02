@@ -469,8 +469,10 @@ if(!r){iniciar();return aviso('sem resposta do relógio',false)}const t=await r.
 async function log(){try{const r=await buscar('/api/log',null,'log');if(!r||!r.ok)return;const p=$('log');p.textContent=await r.text();p.scrollTop=p.scrollHeight}catch(e){}}
 async function reiniciar(){if(confirm('Reiniciar o relógio?')){const b=alvo;await buscar('/api/reiniciar',{method:'POST'},null,1);espera(b,new Promise(()=>{}));aviso('reiniciando… a página recarrega em 10 s',true);setTimeout(()=>location.reload(),10000)}}
 // 0.6.4: setTimeout encadeado: com o relógio ocupado (handshake, histórico) os pedidos não se acumulam
-function iniciar(){parar();const g=ger;const ciclo=(f,ms,guardar)=>guardar(setTimeout(async()=>{if(g!==ger)return;await f();if(g===ger)ciclo(f,ms,guardar)},ms));
+function iniciar(){parar();const g=ger;const ciclo=(f,ms,guardar)=>guardar(setTimeout(async()=>{if(g!==ger)return;if(!document.hidden)await f();if(g===ger)ciclo(f,ms,guardar)},ms));
 ciclo(st,3000,t=>tSt=t);ciclo(log,15000,t=>tLog=t)}
+// Aba escondida não consulta o relógio; ao voltar, atualiza na hora
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&tSt){st();log()}});
 // 0.7.3: ajuda sempre em uma linha; se não couber, o texto inteiro aparece ao passar o mouse
 function titulos(){for(const e of document.querySelectorAll('.dica'))e.title=e.scrollWidth>e.clientWidth?e.textContent:''}
 setInterval(titulos,3000);addEventListener('resize',titulos);

@@ -59,6 +59,7 @@ static char wsMotivoQueda[48] = "-";
 static uint8_t memVoltaAnterior; static uint32_t voltaLongaLogMs; static char webRotaAnterior[8] = "";
 static uint32_t rodizioLogMs; static uint16_t durPrincipalS = 20, durGraficoS = 10;
 static bool ligaPrincipal = true, ligaGrafico = false, intercalar = true;
+static bool webEnvioCortado = false;
 #include "_queda.h"
 
 static int falhas = 0;
@@ -168,7 +169,9 @@ int main() {
   longa(MV_WS | MV_TELA); longa(MV_WS | MV_TELA); longa(MV_HIST);
   e("volta longa: 7,38 s (conexão do WS, desenho)\n", "só a primeira da rede");
   longa(MV_WEB); confere(log_().find("(página)") != std::string::npos, "outra causa continua aparecendo");
-  limpar(); conectar(); longa(MV_WS); e("WS: voltou em 4 min 4 s\n", "a da própria reconexão também não repete");
+  limpar(); webEnvioCortado = true; longa(MV_WEB | MV_TELA); e("", "a do envio cortado não repete");
+  webEnvioCortado = false; limpar();
+  conectar(); longa(MV_WS); e("WS: voltou em 5 min 5 s\n", "a da própria reconexão também não repete");
   wsEstavel(); limpar(); longa(MV_HIST); e("volta longa: 7,38 s (histórico)\n", "depois da queda volta a aparecer");
 
   puts("-- rodízio");

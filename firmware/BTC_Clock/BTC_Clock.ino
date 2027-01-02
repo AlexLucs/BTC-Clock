@@ -234,7 +234,11 @@ public:
     return n;
   }
 };
-esp8266webserver::ESP8266WebServerTemplate<ServidorLimitado> server(80);
+struct ServidorWeb : esp8266webserver::ESP8266WebServerTemplate<ServidorLimitado> {
+  using ESP8266WebServerTemplate::ESP8266WebServerTemplate;
+  bool emPartes() const { return _chunked; }   // falso só para um cliente HTTP/1.0
+};
+ServidorWeb server(80);
 #define WEB_MAX_ESPERA   2                 // conexões esperando além da que está sendo atendida
 #define WEB_HEAP_MIN  6144                 // abaixo disso a página recebe 503 (exceto reiniciar e /update)
 static uint32_t webCortadas = 0, webRecusas = 0, webRecusaT = 0, webRecusaMs = 0;
@@ -244,8 +248,10 @@ static uint32_t voltaLongaLogMs = 0;
 // 0.7.5: resposta da página com prazo total (navegador que não lê não segura mais o loop)
 #define WEB_PARTE_MS   1500                // prazo por parte (o core usa 5 s: HTTP_MAX_SEND_WAIT)
 #define WEB_ENVIO_MS   2000                // resposta inteira; passou disso, a conexão é cortada
-static uint32_t webEnvioMs = 0, webCortesEnvio = 0;
-static bool     webEnvioCortado = false, webEnvioIniciado = false;
+#define WEB_CORTE_LOG_MS 3600000UL         // cortes no log: um por hora, com a conta dos que não saíram
+static uint32_t webEnvioMs = 0, webCortesEnvio = 0, webCorteT = 0, webCorteMs = 0, webCorteLogMs = 0;
+static uint16_t webCortesCalados = 0;
+static bool     webEnvioCortado = false;
 TlsEnxuto tls;                     // uma conexão TLS por vez (memória): WebSocket ou histórico
 
 static bool     redesenhar = true;
@@ -3053,7 +3059,7 @@ static void recusarOutroSite() {
 
 static bool autorizado(bool sempre = false) {
   memVolta |= MV_WEB;                      // 0.6.4: contexto do registro de mínimo de memória
-  webEnvioMs = millis() | 1; webEnvioCortado = false; webEnvioIniciado = false;   // 0.7.5: prazo da resposta
+  webEnvioMs = millis() | 1; webEnvioCortado = false;   // 0.7.5: prazo da resposta
   if (!sempre && ESP.getFreeHeap() < WEB_HEAP_MIN) {   // 0.6.7: sem montar nada, resposta curta
     if (!webRecusaMs || desde(webRecusaMs) > 60000)
       registrarD("página: recusada por pouca memória (%u B)", (unsigned)ESP.getFreeHeap());
@@ -3083,13 +3089,38 @@ static bool autorizado(bool sempre = false) {
 // JSON enviado em partes de 256 B (não monta a resposta inteira na memória)
 // Só nas respostas em partes (status, log, redes): o prazo curto vale durante elas e o do core volta no
 // fim (a gravação de firmware pode vir depois na mesma conexão e lê com o prazo do cliente)
-static void webEnviar(const char* p, size_t n) {   // 0.7.5: n == 0 encerra a resposta
+static bool webEscrever(const char* p, size_t n) {
+  uint32_t passou = desde(webEnvioMs);
+  if (passou >= WEB_ENVIO_MS) return false;
+  uint32_t resta = WEB_ENVIO_MS - passou;
+  server.client().setTimeout(resta < WEB_PARTE_MS ? resta : WEB_PARTE_MS);
+  return server.client().write((const uint8_t*)p, n) == n;
+}
+
+static void notarCorte() {
+  webCortesEnvio++;
+  if (!DIAG) return;
+  webCorteT = agoraParede(); webCorteMs = millis() | 1;
+  if (webCorteLogMs && desde(webCorteLogMs) < WEB_CORTE_LOG_MS) { if (webCortesCalados < 65535) webCortesCalados++; return; }
+  if (webCortesCalados) registrarD("página: envio lento cortado (%s), +%u desde o último aviso", webRota, webCortesCalados);
+  else registrarD("página: envio lento cortado (%s)", webRota);
+  webCortesCalados = 0; webCorteLogMs = webCorteMs;
+}
+
+// n == 0 encerra a resposta (0.7.5). As partes são montadas aqui, e não pelo sendContent do core: ele não diz
+// que uma escrita esgotou o prazo e tentava a seguinte, parando o relógio pelo dobro do tempo.
+static void webEnviar(const char* p, size_t n) {
   if (webEnvioCortado) return;
-  if (!webEnvioIniciado) { webEnvioIniciado = true; server.client().setTimeout(WEB_PARTE_MS); }
-  if (n) server.sendContent(p, n); else server.sendContent("");
-  if (desde(webEnvioMs) > WEB_ENVIO_MS) {
-    webEnvioCortado = true; webCortesEnvio++;
-    registrarD("página: envio lento cortado (%s)", webRota);
+  bool ok = true;
+  if (server.emPartes()) {
+    char t[12];
+    ok = webEscrever(t, snprintf_P(t, sizeof t, PSTR("%x\r\n"), (unsigned)n));
+  }
+  if (ok && n) ok = webEscrever(p, n);
+  if (ok && server.emPartes()) ok = webEscrever("\r\n", 2);
+  if (!ok) {
+    webEnvioCortado = true;
+    if (server.client().connected()) notarCorte();   // fechada pelo navegador não é envio lento
     server.client().abort();               // o navegador refaz na próxima consulta
     return;
   }
@@ -3124,7 +3155,7 @@ struct EnvioJson {
   }
   void num(PGM_P k, int64_t v) { char t[24]; snprintf_P(t, sizeof t, PSTR("%lld"), (long long)v); chave(k); bruto(t); }
   void fmt(PGM_P k, PGM_P f, ...) {
-    static char t[120];                    // 0.5.2: era 80 (o histórico com "volta em N min" era cortado)
+    static char t[144];                    // 0.5.2: era 80 (o histórico com "volta em N min" era cortado)
     va_list ap; va_start(ap, f); vsnprintf_P(t, sizeof t, f, ap); va_end(ap);
     texto(k, t);
   }
@@ -3442,9 +3473,11 @@ static void __attribute__((noinline)) statusSistema(EnvioJson& j) {
   }
   j.num(PSTR("heap_oom"), umm_get_oom_count());
   {                                        // 0.6.7: proteções da página
-    char h[20]; h[0] = 0; if (webRecusaMs) horaEvento(webRecusaT, webRecusaMs, h, sizeof h);
-    if (webRecusaMs) j.fmt(PSTR("web_recusa"), PSTR("por memória %lu (última %s) · conexões a mais cortadas %lu · de outro site %lu · envio lento cortado %lu"), (unsigned long)webRecusas, h, (unsigned long)webCortadas, (unsigned long)webOutroSite, (unsigned long)webCortesEnvio);
-    else j.fmt(PSTR("web_recusa"), PSTR("por memória 0 · conexões a mais cortadas %lu · de outro site %lu · envio lento cortado %lu"), (unsigned long)webCortadas, (unsigned long)webOutroSite, (unsigned long)webCortesEnvio);
+    char h[32] = "", c[28] = "", q[20];
+    if (webRecusaMs) { horaEvento(webRecusaT, webRecusaMs, q, sizeof q); snprintf_P(h, sizeof h, PSTR(" (última %s)"), q); }
+    if (webCorteMs) { horaEvento(webCorteT, webCorteMs, q, sizeof q); snprintf_P(c, sizeof c, PSTR(" (último %s)"), q); }
+    j.fmt(PSTR("web_recusa"), PSTR("por memória %lu%s · conexões a mais cortadas %lu · de outro site %lu · envio lento cortado %lu%s"),
+          (unsigned long)webRecusas, h, (unsigned long)webCortadas, (unsigned long)webOutroSite, (unsigned long)webCortesEnvio, c);
   }
   jsonTempos(j, PSTR("loop"), stLoop, 1);   // mais de 99% das voltas são ociosas: P99,9 mostra as com desenho/rede
   if (loopMaxMs) {                         // 0.6.5: a volta mais longa, com hora e o que ela fez
@@ -4623,6 +4656,7 @@ void setup() {
 // e, se a causa é a rede, 1 por queda)
 static void __attribute__((noinline)) registrarVoltaLonga(uint32_t dt) {
   bool rede = memVoltaAnterior & (MV_WS | MV_HIST);
+  if (!rede && webEnvioCortado && (memVoltaAnterior & MV_WEB)) return;   // o corte do envio já foi ao log
   if (rede && voltaLongaFora) return;      // uma por queda da internet: a maior já fica no Diagnóstico
   if (voltaLongaLogMs && desde(voltaLongaLogMs) < 60000) return;
   if (rede && wsFora) voltaLongaFora = true;
