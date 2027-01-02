@@ -65,7 +65,7 @@ size_t umm_get_oom_count(void);            // pedidos de memória recusados
 // Valores fixos (o que o usuário muda fica na configuração salva)
 // ---------------------------------------------------------------------------
 #define FW_NOME   "BTC Clock"
-#define FW_VERSAO "0.8.8"
+#define FW_VERSAO "0.8.9"
 // Variantes (0.7.9; 0.8.0: nomes e canais unificados). Variante = canal de atualização:
 //  - Estável (-DESTAVEL=1, build/compilar.sh ... estavel): sem o Diagnóstico, log só de eventos, estatísticas vazias
 //    (estat.h), página sem as partes de diagnóstico (pagina.h). Atualiza pela release "latest" (manifest.txt).

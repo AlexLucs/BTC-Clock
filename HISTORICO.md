@@ -2,7 +2,7 @@
 
 Da versão mais nova para a mais antiga. Até a 0.8.7 estas notas ficavam no começo do `BTC_Clock.ino`.
 
-## Próxima versão (ainda não lançada)
+## 0.8.9
 
 - Ícone do relógio na aba do navegador, na página principal e na /update. É um desenho SVG dentro do próprio HTML: sem arquivo, rota nem pedido a mais.
 - Log: cabe mais no mesmo espaço. A hora de cada linha ocupa 5 bytes, e não 17 (na página nada muda); "DNS: sem resposta" e "volta longa" por causa da rede saem uma vez por queda; servidores sem o domínio.
