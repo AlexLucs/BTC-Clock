@@ -39,7 +39,7 @@ rodar() {       # <nome> <fontes e opções extras do g++...>
 roteiro() { local r=0; bash "$1.sh" >"$1.log" 2>&1 || r=$?; resultado "$1" "$r" "$1.log"; }
 
 echo "== testes"
-for n in teste_anel teste_config teste_dns teste_estat teste_graficos teste_log teste_podar \
+for n in teste_anel teste_config teste_dns teste_envio teste_estat teste_graficos teste_log teste_podar teste_queda teste_semana \
          teste_servidores teste_velas teste_vigia teste_ws; do
   case $n in
     teste_dns) rodar $n ../dns_simples.cpp ;;

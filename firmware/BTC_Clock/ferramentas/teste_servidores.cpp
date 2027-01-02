@@ -33,7 +33,10 @@ static void marcarHistorico() { precisaHistorico = true; }   // 0.6.5: no firmwa
 static bool silencioPausado = false;   // 0.6.6
 static uint8_t histFalhasSeguidas = 0; static uint32_t proximoHistMs = 0;
 static uint32_t wsDesdeMs = 0, wsMaiorConexaoS = 0, wsQuedas = 0, wsProximaMs = 0, wsTentativas = 0;
-static char wsMotivoQueda[48] = "-";
+static uint32_t wsConexoes = 0; static uint8_t dnsNoLog = 0, dnsPular = 0; static char wsMotivoQueda[48] = "-", ultimoErro[112] = "erro";
+#define DIAG true
+#define strncmp_P strncmp
+#include "../anel.h"
 #include "_servidores.h"
 
 static bool up[3] = {true, true, true};      // servidor responde?
@@ -41,8 +44,8 @@ static void passo() {                         // uma volta do vigiarWs (só a pa
 #include "_cabeca.h"
   if (!wsAberto) {
     if ((int32_t)(millis() - wsProximaMs) < 0) return;
-    if (up[servidorWs]) { wsAberto = true; wsDesdeMs = millis(); return; }
-    registrar("WS: não conectou a %s", nomeWs(servidorWs));
+    if (up[servidorWs]) { wsAberto = true; wsDesdeMs = millis(); wsConexoes++; wsConectou(); return; }
+    wsNaoConectou();
     agendarReconexao(); falhaServidorWs(); return;
   }
   if (!up[servidorWs]) { snprintf(wsMotivoQueda, sizeof wsMotivoQueda, "sem resposta"); quedaWs(wsMotivoQueda, QuedaWs::FALHA); return; }

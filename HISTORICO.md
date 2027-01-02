@@ -2,6 +2,20 @@
 
 Da versão mais nova para a mais antiga. Até a 0.8.7 estas notas ficavam no começo do `BTC_Clock.ino`.
 
+## 0.8.9
+
+- Ícone do relógio na aba do navegador, na página principal e na /update. É um desenho SVG dentro do próprio HTML: sem arquivo, rota nem pedido a mais.
+- Log: cabe mais no mesmo espaço. A hora de cada linha ocupa 5 bytes, e não 17 (na página nada muda); "DNS: sem resposta" e "volta longa" por causa da rede saem uma vez por queda; servidores sem o domínio.
+- Log: a volta do WebSocket diz quanto durou a queda, quantas tentativas falharam e por quê ("WS: voltou em 2 min 3 s, 7 falhas (última: HTTP 307 para …)").
+- Redirecionamento na conexão do WebSocket: "Último erro" mostra o destino.
+- Queda da internet: depois de uma falha de DNS, as duas tentativas seguintes vão direto ao último IP conhecido, sem esperar 3 s pelo DNS.
+- Diagnóstico: hora do pior sinal do Wi-Fi.
+- Página: um pacote perdido no Wi-Fi para o relógio por no máximo 2 s (eram até 3 s): a resposta é cortada na primeira espera esgotada.
+- Página: com a aba escondida, não consulta o relógio; ao voltar, atualiza na hora.
+- Log: "envio lento cortado" no máximo uma vez por hora, com a conta dos outros, e sem a "volta longa" do mesmo corte. A hora do último aparece no Diagnóstico.
+- Corrigido: "Tempo de resolução" do DNS contava as consultas sem resposta; agora são só as respostas (as falhas continuam em "Respostas por origem").
+- Corrigido: uma tentativa sem resposta podia repetir em "Último erro" a resposta de uma tentativa anterior.
+
 ## 0.8.8
 
 - Revisão completa do código.

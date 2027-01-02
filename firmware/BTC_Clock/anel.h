@@ -15,6 +15,19 @@ static inline size_t inteiroUtf8(const char* s, size_t n) {
   return cont < quer ? i - 1 : n;
 }
 
+// Hora de uma linha em 5 bytes, no lugar dos 17 de "[dd/mm hh:mm:ss] ": 7 bits por byte, com o bit alto sempre
+// ligado, para nenhum ser igual ao '\n' que separa as linhas. parede = hora certa (UTC, s); senão, segundos ligado.
+#define TAM_CARIMBO 5
+static inline void carimboGravar(char* p, uint32_t v, bool parede) {
+  p[0] = (char)(0x80 | (parede ? 0x10 : 0) | (v >> 28));
+  for (int i = 1; i < TAM_CARIMBO; i++) p[i] = (char)(0x80 | ((v >> (28 - 7 * i)) & 0x7F));
+}
+static inline bool carimboLer(const char* p, uint32_t& v) {   // devolve parede
+  v = (uint32_t)(p[0] & 0x0F);
+  for (int i = 1; i < TAM_CARIMBO; i++) v = v << 7 | (uint32_t)(p[i] & 0x7F);
+  return p[0] & 0x10;
+}
+
 template <size_t CAP>
 struct AnelTexto {
   char   b[CAP];

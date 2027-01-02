@@ -51,6 +51,15 @@ int main() {
   CONFERE(inteiroUtf8("ação", 6) == 6 && inteiroUtf8("ação", 2) == 1 && inteiroUtf8("ação", 3) == 3, "corte em acento");
   CONFERE(inteiroUtf8("a…", 2) == 1 && inteiroUtf8("a…", 3) == 1 && inteiroUtf8("a…", 4) == 4, "corte em 3 bytes");
   CONFERE(inteiroUtf8("", 0) == 0 && inteiroUtf8("abc", 3) == 3, "sem acento");
+  // Hora da linha em 5 bytes: ida e volta, sem byte que o anel confunda com o fim da linha
+  for (uint32_t v : {0u, 5u, 10u, 127u, 128u, 0x0A0A0A0Au, 1798407085u, 0x7FFFFFFFu, 0xFFFFFFFFu})
+    for (bool parede : {false, true}) {
+      char h[TAM_CARIMBO + 1] = {}; h[TAM_CARIMBO] = 'z';
+      carimboGravar(h, v, parede);
+      uint32_t w = 1; bool q = carimboLer(h, w);
+      CONFERE(w == v && q == parede, "carimbo: ida e volta");
+      CONFERE(!memchr(h, '\n', TAM_CARIMBO) && h[TAM_CARIMBO] == 'z', "carimbo: sem quebra de linha e só 5 bytes");
+    }
   printf(falhas ? "%d falha(s)\n" : "todos os testes passaram\n", falhas);
   return falhas != 0;
 }

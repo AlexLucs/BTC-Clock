@@ -65,7 +65,7 @@ size_t umm_get_oom_count(void);            // pedidos de memória recusados
 // Valores fixos (o que o usuário muda fica na configuração salva)
 // ---------------------------------------------------------------------------
 #define FW_NOME   "BTC Clock"
-#define FW_VERSAO "0.8.8"
+#define FW_VERSAO "0.8.9"
 // Variantes (0.7.9; 0.8.0: nomes e canais unificados). Variante = canal de atualização:
 //  - Estável (-DESTAVEL=1, build/compilar.sh ... estavel): sem o Diagnóstico, log só de eventos, estatísticas vazias
 //    (estat.h), página sem as partes de diagnóstico (pagina.h). Atualiza pela release "latest" (manifest.txt).
@@ -234,7 +234,11 @@ public:
     return n;
   }
 };
-esp8266webserver::ESP8266WebServerTemplate<ServidorLimitado> server(80);
+struct ServidorWeb : esp8266webserver::ESP8266WebServerTemplate<ServidorLimitado> {
+  using ESP8266WebServerTemplate::ESP8266WebServerTemplate;
+  bool emPartes() const { return _chunked; }   // falso só para um cliente HTTP/1.0
+};
+ServidorWeb server(80);
 #define WEB_MAX_ESPERA   2                 // conexões esperando além da que está sendo atendida
 #define WEB_HEAP_MIN  6144                 // abaixo disso a página recebe 503 (exceto reiniciar e /update)
 static uint32_t webCortadas = 0, webRecusas = 0, webRecusaT = 0, webRecusaMs = 0;
@@ -244,8 +248,10 @@ static uint32_t voltaLongaLogMs = 0;
 // 0.7.5: resposta da página com prazo total (navegador que não lê não segura mais o loop)
 #define WEB_PARTE_MS   1500                // prazo por parte (o core usa 5 s: HTTP_MAX_SEND_WAIT)
 #define WEB_ENVIO_MS   2000                // resposta inteira; passou disso, a conexão é cortada
-static uint32_t webEnvioMs = 0, webCortesEnvio = 0;
-static bool     webEnvioCortado = false, webEnvioIniciado = false;
+#define WEB_CORTE_LOG_MS 3600000UL         // cortes no log: um por hora, com a conta dos que não saíram
+static uint32_t webEnvioMs = 0, webCortesEnvio = 0, webCorteT = 0, webCorteMs = 0, webCorteLogMs = 0;
+static uint16_t webCortesCalados = 0;
+static bool     webEnvioCortado = false;
 TlsEnxuto tls;                     // uma conexão TLS por vez (memória): WebSocket ou histórico
 
 static bool     redesenhar = true;
@@ -376,6 +382,7 @@ static uint32_t heapMinVisto = UINT32_MAX, heapMinT = 0, heapMinMs = 0, heapLogA
 static uint32_t blocoMinVisto = UINT32_MAX, blocoMinT = 0, blocoMinMs = 0, blocoLogAbaixo = MEM_LIMITE_LOG;
 static uint8_t  fragMax = 0;
 static Estat<64> stFrag(0, 1);             // 0.6.5: fragmentação, % (faixas de 1%, 0 a 63), 1 por segundo
+static uint32_t rssiMinT = 0, rssiMinMs = 0;   // hora do pior sinal
 static uint32_t fragMaxT = 0, fragMaxMs = 0;   // 0.6.5: hora da fragmentação máxima (como a do heap mínimo)
 // 0.6.5: volta do loop mais longa, com hora e o que aquela volta fez (MV_*)
 static uint32_t loopMaxUs = 0, loopMaxT = 0, loopMaxMs = 0;
@@ -395,12 +402,16 @@ static uint8_t  wsFalhasServidor = 0;
 // preferido não conectar ou cair em menos de 60 s, volta na hora a ela (sem as 3 falhas da troca normal).
 static int8_t   wsTesteVolta = -1;
 // "stream.binance.com:9443"; só a porta 443 fica implícita. Buffer próprio: um uso por linha.
-static const char* nomeWs(uint8_t i) {
+// curto (para o log): "stream:9443", sem o domínio
+static const char* nomeWs(uint8_t i, bool curto = false) {
   static char b[40];
-  if (SERVIDORES_WS[i].porta == 443) return SERVIDORES_WS[i].host;
-  snprintf_P(b, sizeof b, PSTR("%s:%u"), SERVIDORES_WS[i].host, SERVIDORES_WS[i].porta);
+  const ServidorWs& s = SERVIDORES_WS[i];
+  if (s.porta == 443 && !curto) return s.host;
+  int n = snprintf_P(b, sizeof b, PSTR("%.*s"), curto ? (int)strcspn(s.host, ".") : 99, s.host);
+  if (s.porta != 443) snprintf_P(b + n, sizeof b - n, PSTR(":%u"), s.porta);
   return b;
 }
+#define CURTO(host) (int)strcspn(host, "."), host   // para "%.*s": o servidor sem o domínio, no log
 static uint8_t  hostHist = 0;            // HOSTS_HIST em uso; troca quando o histórico falha
 static bool     temDado = false;           // 0.7.7: alguma cotação já chegou (de qualquer par); os preços ficam em parCot
 static uint32_t ultimoOkMs = 0;           // última confirmação (cotação ou resposta à sonda)
@@ -516,19 +527,31 @@ static char     wsMotivoQueda[48] = "-";
 // ---------------------------------------------------------------------------
 // Log em RAM (buffer circular; nada vai para a flash)
 // ---------------------------------------------------------------------------
-// Linhas de tamanho variável num anel de 1,5 KB (~25 linhas); as mais antigas saem inteiras.
+// Linhas de tamanho variável num anel de 1,5 KB (~30 linhas); as mais antigas saem inteiras. A hora ocupa
+// 5 bytes no começo de cada linha (carimboGravar) e só vira texto na página.
 // (0.4.2: 20 linhas fixas de 144 B = 2.880 B, quase sempre metade vazias)
 // 0.7.9: a Estável só com eventos (instalação, OTA, senha, rede, modo seguro, vigia, configuração): 384 B
 static AnelTexto<ESTAVEL ? 384 : 1536> logAnel;
 
-static void carimbo(char* out, size_t n) {
+// Agora: hora certa (parede) ou, antes do NTP, segundos desde a partida
+static uint32_t carimboAgora(bool& parede) {
   time_t t = time(nullptr);
-  if (ntpOk && t > 1700000000) {
-    struct tm lt; localtime_r(&t, &lt);
+  parede = ntpOk && t > 1700000000;
+  return parede ? (uint32_t)t : millis() / 1000;
+}
+
+static void carimboTxt(uint32_t v, bool parede, char* out, size_t n) {
+  if (parede) {
+    time_t t = v; struct tm lt; localtime_r(&t, &lt);
     snprintf_P(out, n, PSTR("%02d/%02d %02d:%02d:%02d"), lt.tm_mday, lt.tm_mon + 1, lt.tm_hour, lt.tm_min, lt.tm_sec);
   } else {
-    snprintf_P(out, n, PSTR("+%lus"), (unsigned long)(millis() / 1000));
+    snprintf_P(out, n, PSTR("+%lus"), (unsigned long)v);
   }
+}
+
+static void carimbo(char* out, size_t n) {
+  bool parede; uint32_t v = carimboAgora(parede);
+  carimboTxt(v, parede, out, n);
 }
 
 static void duracao(uint32_t s, char* out, size_t n);
@@ -543,13 +566,12 @@ static void horaEvento(uint32_t t, uint32_t ms, char* out, size_t n);
 // (registrar, falha, histórico, WebSocket, status): a pilha mínima tinha caído a 784 B. Nenhuma delas
 // é chamada de dentro dela mesma (não há yield no meio), então um buffer por função basta.
 static void registrarP(PGM_P fmt, ...) {
-  static char linha[150];
-  linha[0] = '[';
-  carimbo(linha + 1, 20);
-  size_t k = strlen(linha);
-  linha[k++] = ']'; linha[k++] = ' ';
-  va_list ap; va_start(ap, fmt); vsnprintf_P(linha + k, sizeof linha - k, fmt, ap); va_end(ap);
-  logAnel.acrescentar(linha, inteiroUtf8(linha, strlen(linha)));   // 0.8.8: o corte não parte um acento
+  static char linha[TAM_CARIMBO + 133];
+  bool parede; uint32_t v = carimboAgora(parede);
+  carimboGravar(linha, v, parede);
+  char* t = linha + TAM_CARIMBO;
+  va_list ap; va_start(ap, fmt); vsnprintf_P(t, sizeof linha - TAM_CARIMBO, fmt, ap); va_end(ap);
+  logAnel.acrescentar(linha, TAM_CARIMBO + inteiroUtf8(t, strlen(t)));   // 0.8.8: o corte não parte um acento
 }
 
 // 0.6.4: o que a volta do loop fez (MV_*), para a memória, a volta mais longa e o log: "histórico, desenho"
@@ -1354,6 +1376,10 @@ static bool dnsDhcp = false;               // 0.7.6: principal = o DNS do DHCP d
 #define DNS_CFG_DHCP 0xFFFFFFFFUL          // 0.7.6: dnsIp salvo para "DHCP da rede" (versões antigas leem Quad9)
 static uint64_t dnsBytesRx = 0, dnsBytesTx = 0;   // 0.6.0: tráfego do DNS próprio (UDP, sem cabeçalhos)
 static uint32_t dnsPeloPrincipal = 0, dnsPeloRoteador = 0, dnsPeloUltimoIp = 0, dnsFalhas = 0, dnsUltimoMs = 0;
+// Numa queda, esperar os dois DNS a cada tentativa parava o relógio 3 s a mais. Depois de uma falha, as
+// próximas DNS_PULAR consultas de um servidor com IP conhecido vão direto a ele; a seguinte pergunta de novo.
+#define DNS_PULAR 2
+static uint8_t dnsPular = 0;               // zera quando um DNS responde, muda ou o WebSocket conecta
 
 // Nome dos DNS públicos conhecidos (diagnóstico); nullptr = desconhecido
 static PGM_P nomeDns(const IPAddress& a) {
@@ -1369,13 +1395,14 @@ static PGM_P nomeDns(const IPAddress& a) {
   return nullptr;
 }
 
-static void esquecerDnsRede() { dnsRoteador = IPAddress(); dnsAplicado = IPAddress(); }   // 0.7.6
+static void esquecerDnsRede() { dnsRoteador = IPAddress(); dnsAplicado = IPAddress(); dnsPular = 0; }   // 0.7.6
 
 static void textoIp(const IPAddress& a, char* b, size_t n) { snprintf_P(b, n, PSTR("%u.%u.%u.%u"), a[0], a[1], a[2], a[3]); }
 
 // O DHCP entrega o DNS do roteador (de novo a cada renovação): guarda-o e põe o principal na frente.
 // Vale para o resto do sistema (NTP), que usa o DNS do lwIP. forcar = o principal acabou de mudar.
 static void ajustarServidoresDns(bool forcar) {
+  if (forcar) dnsPular = 0;
   if (WiFi.status() != WL_CONNECTED) return;
   IPAddress d0 = WiFi.dnsIP(0);
   ip_addr_t a;
@@ -1433,24 +1460,44 @@ static bool consultarDns(const IPAddress& servidor, const char* host, IPAddress&
   return ok;
 }
 
+// Já foram ao log nesta queda: 1 = usado o DNS da rede, 2 = usado o último IP. Zera quando o principal
+// responde ou o WebSocket conecta: numa queda longa a mesma linha saía a cada tentativa.
+static uint8_t dnsNoLog = 0;
+static bool dnsNovoNoLog(uint8_t caso) {
+  bool novo = !(dnsNoLog & caso);
+  dnsNoLog |= caso;
+  return novo;
+}
+
+// O tempo (stDns) é só das respostas: os prazos esgotados, contados à parte, viravam o valor típico
 static bool resolverHost(const char* host, IPAddress& ip) {
   uint32_t t0 = millis();
+  uint32_t ultimo = ipHost[indiceHost(host)];
+  if (dnsPular && ultimo) {
+    dnsPular--;
+    dnsPeloUltimoIp++;
+    ip = IPAddress(ultimo);
+    return true;
+  }
   if (consultarDns(dnsPrincipal, host, ip)) {
     dnsPeloPrincipal++;
+    dnsNoLog = 0;
   } else if (dnsRoteador.isSet() && dnsRoteador != dnsPrincipal && consultarDns(dnsRoteador, host, ip)) {
     dnsPeloRoteador++;
-    registrarD("DNS: o principal não respondeu; usado o da rede");
-  } else if (ipHost[indiceHost(host)]) {
-    ip = IPAddress(ipHost[indiceHost(host)]);
-    dnsPeloUltimoIp++;
-    registrarD("DNS: sem resposta; usado o último IP de %s", host);
+    if (dnsNovoNoLog(1)) registrarD("DNS: o principal não respondeu; usado o da rede");
   } else {
-    dnsFalhas++;
-    dnsUltimoMs = millis() - t0;
-    stDns.add((int32_t)dnsUltimoMs);
-    erro("DNS sem resposta para %s", host);
-    return false;
+    dnsPular = DNS_PULAR;
+    if (!ultimo) {
+      dnsFalhas++;
+      erro("DNS sem resposta para %s", host);
+      return false;
+    }
+    ip = IPAddress(ultimo);
+    dnsPeloUltimoIp++;
+    if (dnsNovoNoLog(2)) registrarD("DNS: sem resposta; usado o último IP de %.*s", CURTO(host));
+    return true;
   }
+  dnsPular = 0;
   dnsUltimoMs = millis() - t0;
   stDns.add((int32_t)dnsUltimoMs);
   return true;
@@ -1926,7 +1973,7 @@ static void buscarHistorico() {
     if (hostHist == histPref) histPrimarioFalhouMs = 0;
     lotePedidos = lotePedidosAgora;
     historicoOk++;
-    if (histFalhasSeguidas) registrarD("histórico: carregado por %s após %u falha(s)", HOSTS_HIST[hostHist], histFalhasSeguidas);
+    if (histFalhasSeguidas) registrarD("histórico: carregado por %.*s após %u falha(s)", CURTO(HOSTS_HIST[hostHist]), histFalhasSeguidas);
     histFalhasSeguidas = 0;
     historicoMs = millis() - loteT0;
     if (historicoMs > historicoMsMax) historicoMsMax = historicoMs;
@@ -1946,7 +1993,7 @@ static void buscarHistorico() {
   if (loteTentativa < 4 && !loteTrocou && WiFi.status() == WL_CONNECTED) {
     loteTrocou = true;
     hostHist = histReserva;
-    if (!histFalhasSeguidas) registrarD("histórico: %s; tentando %s", ultimoErro, HOSTS_HIST[hostHist]);
+    if (!histFalhasSeguidas) registrarD("histórico: %s; tentando %.*s", ultimoErro, CURTO(HOSTS_HIST[hostHist]));
     return;
   }
   loteAtivo = false;
@@ -2003,6 +2050,34 @@ static void aoQuadroWs(uint8_t op, bool fin, const char* d, uint16_t n, bool cor
   }
 }
 
+// Resposta ao pedido do WebSocket: true = 101 e cabeçalho lido inteiro. Num redirecionamento, o erro leva o
+// destino (sem o esquema e sem o que vem depois de "?"): diz quem respondeu no lugar da Binance.
+static bool lerRespostaWs(uint32_t prazo) {
+  static char lin[96];
+  if (lerLinha(lin, sizeof lin, prazo) < 0) { quedaDeBlocoGrande(); erro("WS: sem resposta"); return false; }
+  int st = statusHttp(lin);
+  if (st < 0) { erro("WS: resposta inválida (%.40s)", lin); return false; }
+  while (true) {
+    int k = lerLinha(lin, sizeof lin, prazo);
+    if (st == 101) {
+      if (k < 0) { erro("WS: cabeçalho incompleto"); return false; }
+      if (k == 0) return true;
+      continue;
+    }
+    if (k <= 0 || st < 300 || st > 399) { erro("WS: HTTP %d", st); return false; }
+    if (strncasecmp_P(lin, PSTR("location:"), 9)) continue;
+    char* d = lin + 9;
+    while (*d == ' ') d++;
+    if (!strncasecmp_P(d, PSTR("http://"), 7)) d += 7;
+    else if (!strncasecmp_P(d, PSTR("https://"), 8)) d += 8;
+    char* f = d;
+    while (*f > ' ' && *f < 127 && *f != '?' && *f != '#') f++;
+    *f = 0;
+    erro("WS: HTTP %d para %s", st, d);
+    return false;
+  }
+}
+
 static bool abrirWs() {
   memVolta |= MV_WS;
   const ServidorWs& s = SERVIDORES_WS[servidorWs];
@@ -2029,18 +2104,7 @@ static bool abrirWs() {
   if (n >= (int)sizeof trabalho) { erro("WS: pedido grande demais"); tls.stop(); return false; }
   if (tls.write((const uint8_t*)trabalho, n) != (size_t)n) { erro("WS: envio"); tls.stop(); return false; }
   uint32_t prazo = millis() + PRAZO_REDE_MS;
-  static char lin[96];
-  if (lerLinha(lin, sizeof lin, prazo) < 0 || !strstr_P(lin, PSTR(" 101"))) {
-    quedaDeBlocoGrande();
-    erro("WS: handshake (%.40s)", lin);
-    tls.stop();
-    return false;
-  }
-  while (true) {
-    int k = lerLinha(lin, sizeof lin, prazo);
-    if (k < 0) { erro("WS: cabeçalho incompleto"); tls.stop(); return false; }
-    if (k == 0) break;
-  }
+  if (!lerRespostaWs(prazo)) { tls.stop(); return false; }
   leitorWs.aoQuadro = aoQuadroWs;
   leitorWs.reiniciar();
   wsAberto = true;
@@ -2060,6 +2124,51 @@ enum class QuedaWs : uint8_t { FALHA, PEDIDA, SONDA, SILENCIO };
 static uint32_t wsQuedasPor[4] = {0, 0, 0, 0};   // na ordem de QuedaWs
 static bool wsFora = false;                // a falha já foi ao log; a próxima conexão registra a volta
 static bool wsTrocaNoLog = false;          // idem para a troca de servidor (sem repetir numa queda longa)
+static uint32_t wsForaMs = 0;              // começo da queda, para "voltou em ..."
+static uint16_t wsForaFalhas = 0;          // tentativas que falharam nela
+static char wsCausa[DIAG ? 48 : 1];        // por que a última falhou
+static bool voltaLongaFora = false;        // "volta longa" da rede já registrada nesta queda
+
+static void wsSaiu() { wsFora = true; wsForaMs = millis(); wsForaFalhas = 0; }
+
+// Uma tentativa falhou: só a 1ª sem conexão anterior vai ao log na hora; as outras saem resumidas na volta
+static void wsNaoConectou() {
+  if (!DIAG) return;
+  const char* c = ultimoErro;
+  if (!strncmp_P(c, PSTR("WS: "), 4)) c += 4;
+  if (!wsFora) { registrarD("WS: não conectou (%s)", c); wsSaiu(); }
+  if (wsForaFalhas < 65535) wsForaFalhas++;
+  // resumo: "TLS -2 (TCP não conectou) em <servidor>, …" e "DNS sem resposta para <servidor>" sem o fim
+  const char* f = !strncmp_P(c, PSTR("TLS "), 4) ? strstr(c, " em ") : !strncmp_P(c, PSTR("DNS "), 4) ? strstr(c, " para ") : nullptr;
+  snprintf_P(wsCausa, sizeof wsCausa, PSTR("%.*s"), f ? (int)(f - c) : 99, c);
+  wsCausa[inteiroUtf8(wsCausa, strlen(wsCausa))] = 0;
+}
+
+// Conectou: a volta de uma queda sai com a duração, as falhas e a última causa; o servidor, só se mudou
+static void __attribute__((noinline)) wsConectou() {
+  dnsPular = 0;
+  if (!DIAG) return;
+  bool primeira = wsConexoes == 1;
+  if (wsFora || primeira) {
+    char t[132]; size_t n = 0;
+    if (primeira) n = snprintf_P(t, sizeof t, PSTR("conectado a %s"), nomeWs(servidorWs, true));
+    else if (wsTrocaNoLog) n = snprintf_P(t, sizeof t, PSTR("voltou a %s"), nomeWs(servidorWs, true));
+    else n = snprintf_P(t, sizeof t, PSTR("voltou"));
+    if (wsFora) {
+      char d[24]; duracao(desde(wsForaMs) / 1000, d, sizeof d);
+      n += snprintf_P(t + n, sizeof t - n, PSTR(" em %s"), d);
+      if (wsForaFalhas == 1) snprintf_P(t + n, sizeof t - n, PSTR(", 1 falha (%s)"), wsCausa);
+      else if (wsForaFalhas) snprintf_P(t + n, sizeof t - n, PSTR(", %u falhas (última: %s)"), wsForaFalhas, wsCausa);
+    }
+    registrarD("WS: %s", t);
+  }
+  wsFora = wsTrocaNoLog = false;
+  dnsNoLog = 0;
+}
+
+// Uma volta do loop depois de conectar (a própria conexão ainda pode ser a volta longa da queda)
+static void wsEstavel() { voltaLongaFora = false; }
+
 // 0.7.7: motivo na flash (PSTR) ou o próprio wsMotivoQueda (a leitura de flash também lê a RAM)
 static void quedaWs(PGM_P motivoP, QuedaWs tipo) {
   uint32_t durS = (millis() - wsDesdeMs) / 1000;
@@ -2079,7 +2188,7 @@ static void quedaWs(PGM_P motivoP, QuedaWs tipo) {
   // 0.8.6: sem falha em espera, busca já; um prazo de mais de 24,8 dias atrás parecia estar no futuro
   if (!histFalhasSeguidas) proximoHistMs = millis();
   if (!pedida) {                           // 0.8.8: o fechamento pedido por nós não vai ao log
-    wsFora = true;
+    wsSaiu();
     static char dq[24];                    // 0.6.4: "15 h 48 min" em vez de "56910 s" (estático: caminho fundo)
     duracao(durS, dq, sizeof dq);
     registrarD("WS: caiu após %s (%s)", dq, wsMotivoQueda);
@@ -2099,11 +2208,11 @@ static void agendarReconexao() {
 // seguidas, passa ao outro endereço (reserva). Fica no que funcionar.
 static void falhaServidorWs() {
   if (wsTesteVolta >= 0) {                 // 0.6.3: o preferido falhou no teste de volta
-    static char p[40]; snprintf(p, sizeof p, "%s", nomeWs(wsPref));   // nomeWs: um uso por linha; fixo (0.5.9: fora da pilha)
+    static char p[20]; snprintf(p, sizeof p, "%s", nomeWs(wsPref, true));   // nomeWs: um uso por linha; fixo (0.5.9: fora da pilha)
     servidorWs = (uint8_t)wsTesteVolta; wsTesteVolta = -1;
     wsFalhasServidor = 0; wsTentativas = 0;
     wsSaiuPrefMs = millis() | 1;           // próxima tentativa em HIST_VOLTA_MS
-    registrarD("WS: %s falhou de novo; de volta à reserva %s", p, nomeWs(servidorWs));
+    registrarD("WS: %s falhou de novo; de volta à reserva %s", p, nomeWs(servidorWs, true));
     return;
   }
   if (++wsFalhasServidor < WS_FALHAS_TROCA) return;
@@ -2112,7 +2221,7 @@ static void falhaServidorWs() {
   servidorWs = (uint8_t)((servidorWs + 1) % N_WS);
   if (servidorWs == wsPref) wsSaiuPrefMs = 0;
   wsTentativas = 0;                        // tenta o próximo logo
-  if (!wsTrocaNoLog) registrarD("WS: %u falhas; passando a %s", WS_FALHAS_TROCA, nomeWs(servidorWs));
+  if (!wsTrocaNoLog) registrarD("WS: %u falhas; passando a %s", WS_FALHAS_TROCA, nomeWs(servidorWs, true));
   wsTrocaNoLog = true;
 }
 
@@ -2127,8 +2236,8 @@ static void voltarAoPreferidoWs(bool pedido) {
   servidorWs = wsPref; wsSaiuPrefMs = 0; wsFalhasServidor = 0; wsTentativas = 0;
   wsTesteVolta = (int8_t)reserva;
   wsProximaMs = millis();
-  if (pedido) registrarD("WS: voltando a %s (pedido na página)", nomeWs(wsPref));
-  else registrarD("WS: voltando a tentar %s", nomeWs(wsPref));
+  if (pedido) registrarD("WS: voltando a %s (pedido na página)", nomeWs(wsPref, true));
+  else registrarD("WS: voltando a tentar %s", nomeWs(wsPref, true));
 }
 
 // ---------------------------------------------------------------------------
@@ -2380,16 +2489,15 @@ __attribute__((noinline)) static void vigiarWs() {   // 0.5.9: fora do loop(), p
     // 0.6.6: um passo do lote por volta; o WebSocket só abre numa volta depois do fim do lote
     if (precisaBusca() && hora && (int32_t)(millis() - proximoHistMs) >= 0) { buscarHistorico(); return; }
     if (abrirWs()) {                       // abrirTls fecha antes a conexão do histórico (uma TLS por vez)
-      if (wsFora || wsConexoes == 1) registrarD("WS: conectado a %s", nomeWs(servidorWs));
-      wsFora = wsTrocaNoLog = false;
+      wsConectou();
       return;
     }
-    if (!wsFora) registrarD("WS: não conectou (%s)", ultimoErro);   // 0.8.8: só a 1ª da sequência
-    wsFora = true;
+    wsNaoConectou();
     agendarReconexao();
     falhaServidorWs();
     return;
   }
+  wsEstavel();
   static uint8_t tmp[128];
   int disp;
   while (!wsFechar && (disp = tls.available()) > 0) {
@@ -2400,7 +2508,7 @@ __attribute__((noinline)) static void vigiarWs() {   // 0.5.9: fora do loop(), p
   if (wsFechar) { quedaWs(wsMotivoQueda, QuedaWs::FALHA); return; }
   if (wsTesteVolta >= 0 && millis() - wsDesdeMs >= 60000) {   // 0.6.3: o preferido aguentou 60 s
     wsTesteVolta = -1;
-    registrarD("WS: de volta a %s", nomeWs(servidorWs));
+    registrarD("WS: de volta a %s", nomeWs(servidorWs, true));
   }
   if (atuPendente) { quedaWs(PSTR("verificar atualizações"), QuedaWs::PEDIDA); return; }   // 0.7.2: uma TLS por vez
   if (precisaBusca() && (ntpOk || time(nullptr) > 1700000000) && (int32_t)(millis() - proximoHistMs) >= 0) {   // histórico pendente: buscar
@@ -2677,7 +2785,7 @@ static void escolherServidores(uint8_t ws, uint8_t hist, bool partida) {
     bool mudou = ws != servidorWs;
     wsPref = servidorWs = ws; wsSaiuPrefMs = 0; wsFalhasServidor = 0; wsTesteVolta = -1;
     if (!partida) {
-      registrarD("WS: servidor preferido %s", nomeWs(ws));
+      registrarD("WS: servidor preferido %s", nomeWs(ws, true));
       if (wsAberto && mudou) quedaWs(PSTR("servidor escolhido"), QuedaWs::PEDIDA);
       wsTentativas = 0;
       wsProximaMs = millis();
@@ -2685,12 +2793,12 @@ static void escolherServidores(uint8_t ws, uint8_t hist, bool partida) {
   }
   if (!partida && hist == histPref && histPrimarioFalhouMs) {   // 0.6.3: volta ao preferido na hora
     histPrimarioFalhouMs = 0;
-    registrarD("histórico: voltando a %s (pedido na página)", HOSTS_HIST[histPref]);
+    registrarD("histórico: voltando a %.*s (pedido na página)", CURTO(HOSTS_HIST[histPref]));
     if (ligaGrafico) { precisaHistorico = true; histFalhasSeguidas = 0; proximoHistMs = millis(); }
   } else if (partida || hist != histPref) {
     histPref = hist; histReserva = proximoHist(hist); histPrimarioFalhouMs = 0;
     if (!partida) {
-      registrarD("histórico: servidor preferido %s", HOSTS_HIST[hist]);
+      registrarD("histórico: servidor preferido %.*s", CURTO(HOSTS_HIST[hist]));
       if (ligaGrafico) { precisaHistorico = true; histFalhasSeguidas = 0; proximoHistMs = millis(); }
     }
   }
@@ -2875,8 +2983,7 @@ static CfgResultado salvarConfig(bool forcarApagar = false) {
   if (r == CFG_OK) {
     cfgSeq = cfgBuf->seq; cfgSlot = slot; cfgExiste = true; cfgErro[0] = 0;
     cfgCrcSalvo = crcAtual();
-    registrar("configuração salva (gravação %lu)%s", (unsigned long)cfgSeq,
-              apagou ? "; setor apagado e regravado" : "");
+    registrar("configuração salva (gravação %lu)", (unsigned long)cfgSeq);
   } else {
     cfgSalvaT = salvaAntes;
     snprintf_P(cfgErro, sizeof cfgErro, PSTR("%s"), cfgTexto(r));
@@ -2952,7 +3059,7 @@ static void recusarOutroSite() {
 
 static bool autorizado(bool sempre = false) {
   memVolta |= MV_WEB;                      // 0.6.4: contexto do registro de mínimo de memória
-  webEnvioMs = millis() | 1; webEnvioCortado = false; webEnvioIniciado = false;   // 0.7.5: prazo da resposta
+  webEnvioMs = millis() | 1; webEnvioCortado = false;   // 0.7.5: prazo da resposta
   if (!sempre && ESP.getFreeHeap() < WEB_HEAP_MIN) {   // 0.6.7: sem montar nada, resposta curta
     if (!webRecusaMs || desde(webRecusaMs) > 60000)
       registrarD("página: recusada por pouca memória (%u B)", (unsigned)ESP.getFreeHeap());
@@ -2982,13 +3089,38 @@ static bool autorizado(bool sempre = false) {
 // JSON enviado em partes de 256 B (não monta a resposta inteira na memória)
 // Só nas respostas em partes (status, log, redes): o prazo curto vale durante elas e o do core volta no
 // fim (a gravação de firmware pode vir depois na mesma conexão e lê com o prazo do cliente)
-static void webEnviar(const char* p, size_t n) {   // 0.7.5: n == 0 encerra a resposta
+static bool webEscrever(const char* p, size_t n) {
+  uint32_t passou = desde(webEnvioMs);
+  if (passou >= WEB_ENVIO_MS) return false;
+  uint32_t resta = WEB_ENVIO_MS - passou;
+  server.client().setTimeout(resta < WEB_PARTE_MS ? resta : WEB_PARTE_MS);
+  return server.client().write((const uint8_t*)p, n) == n;
+}
+
+static void notarCorte() {
+  webCortesEnvio++;
+  if (!DIAG) return;
+  webCorteT = agoraParede(); webCorteMs = millis() | 1;
+  if (webCorteLogMs && desde(webCorteLogMs) < WEB_CORTE_LOG_MS) { if (webCortesCalados < 65535) webCortesCalados++; return; }
+  if (webCortesCalados) registrarD("página: envio lento cortado (%s), +%u desde o último aviso", webRota, webCortesCalados);
+  else registrarD("página: envio lento cortado (%s)", webRota);
+  webCortesCalados = 0; webCorteLogMs = webCorteMs;
+}
+
+// n == 0 encerra a resposta (0.7.5). As partes são montadas aqui, e não pelo sendContent do core: ele não diz
+// que uma escrita esgotou o prazo e tentava a seguinte, parando o relógio pelo dobro do tempo.
+static void webEnviar(const char* p, size_t n) {
   if (webEnvioCortado) return;
-  if (!webEnvioIniciado) { webEnvioIniciado = true; server.client().setTimeout(WEB_PARTE_MS); }
-  if (n) server.sendContent(p, n); else server.sendContent("");
-  if (desde(webEnvioMs) > WEB_ENVIO_MS) {
-    webEnvioCortado = true; webCortesEnvio++;
-    registrarD("página: envio lento cortado (%s)", webRota);
+  bool ok = true;
+  if (server.emPartes()) {
+    char t[12];
+    ok = webEscrever(t, snprintf_P(t, sizeof t, PSTR("%x\r\n"), (unsigned)n));
+  }
+  if (ok && n) ok = webEscrever(p, n);
+  if (ok && server.emPartes()) ok = webEscrever("\r\n", 2);
+  if (!ok) {
+    webEnvioCortado = true;
+    if (server.client().connected()) notarCorte();   // fechada pelo navegador não é envio lento
     server.client().abort();               // o navegador refaz na próxima consulta
     return;
   }
@@ -3023,7 +3155,7 @@ struct EnvioJson {
   }
   void num(PGM_P k, int64_t v) { char t[24]; snprintf_P(t, sizeof t, PSTR("%lld"), (long long)v); chave(k); bruto(t); }
   void fmt(PGM_P k, PGM_P f, ...) {
-    static char t[120];                    // 0.5.2: era 80 (o histórico com "volta em N min" era cortado)
+    static char t[144];                    // 0.5.2: era 80 (o histórico com "volta em N min" era cortado)
     va_list ap; va_start(ap, f); vsnprintf_P(t, sizeof t, f, ap); va_end(ap);
     texto(k, t);
   }
@@ -3341,9 +3473,11 @@ static void __attribute__((noinline)) statusSistema(EnvioJson& j) {
   }
   j.num(PSTR("heap_oom"), umm_get_oom_count());
   {                                        // 0.6.7: proteções da página
-    char h[20]; h[0] = 0; if (webRecusaMs) horaEvento(webRecusaT, webRecusaMs, h, sizeof h);
-    if (webRecusaMs) j.fmt(PSTR("web_recusa"), PSTR("por memória %lu (última %s) · conexões a mais cortadas %lu · de outro site %lu · envio lento cortado %lu"), (unsigned long)webRecusas, h, (unsigned long)webCortadas, (unsigned long)webOutroSite, (unsigned long)webCortesEnvio);
-    else j.fmt(PSTR("web_recusa"), PSTR("por memória 0 · conexões a mais cortadas %lu · de outro site %lu · envio lento cortado %lu"), (unsigned long)webCortadas, (unsigned long)webOutroSite, (unsigned long)webCortesEnvio);
+    char h[32] = "", c[28] = "", q[20];
+    if (webRecusaMs) { horaEvento(webRecusaT, webRecusaMs, q, sizeof q); snprintf_P(h, sizeof h, PSTR(" (última %s)"), q); }
+    if (webCorteMs) { horaEvento(webCorteT, webCorteMs, q, sizeof q); snprintf_P(c, sizeof c, PSTR(" (último %s)"), q); }
+    j.fmt(PSTR("web_recusa"), PSTR("por memória %lu%s · conexões a mais cortadas %lu · de outro site %lu · envio lento cortado %lu%s"),
+          (unsigned long)webRecusas, h, (unsigned long)webCortadas, (unsigned long)webOutroSite, (unsigned long)webCortesEnvio, c);
   }
   jsonTempos(j, PSTR("loop"), stLoop, 1);   // mais de 99% das voltas são ociosas: P99,9 mostra as com desenho/rede
   if (loopMaxMs) {                         // 0.6.5: a volta mais longa, com hora e o que ela fez
@@ -3392,7 +3526,10 @@ static void __attribute__((noinline)) statusRede(EnvioJson& j) {
   j.num(PSTR("rssi"), WiFi.RSSI());
   if (DIAG) {                             // 0.7.9: Diagnóstico: rede
   if (stRssi.vazio()) j.textoP(PSTR("rssi_dist"), PSTR("-"));
-  else j.fmt(PSTR("rssi_dist"), PSTR("P50 %ld dBm · pior %ld dBm"), (long)stRssi.quantil(500), (long)stRssi.minv);
+  else {
+    char h[20]; horaEvento(rssiMinT, rssiMinMs, h, sizeof h);
+    j.fmt(PSTR("rssi_dist"), PSTR("P50 %ld dBm · pior %ld dBm (%s)"), (long)stRssi.quantil(500), (long)stRssi.minv, h);
+  }
   { char d2[24]; duracao(silencioMaxMs / 1000, d2, sizeof d2); j.texto(PSTR("silencio_max"), d2); }
   if (historicoMsMax) { char a[16], b[16]; tempo(historicoMs * 1000, a, sizeof a); tempo(historicoMsMax * 1000, b, sizeof b);
     j.fmt(PSTR("historico_tempo"), PSTR("último %s · máx %s"), a, b); }
@@ -3527,23 +3664,15 @@ static void apiLog() {
   server.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server.send(200, "text/plain; charset=utf-8", "");
   // 0.6.4: linhas de antes do NTP ("[+5s] …") saem com a hora certa quando ela já é conhecida
-  static char lin[180];
+  static char lin[140];                    // a linha mais comprida do registrarP cabe inteira
   logAnel.percorrerLinhas(lin, sizeof lin, [](char* p, size_t k) {
-    uint32_t ag = agoraParede();
-    if (ag && k > 4 && p[0] == '[' && p[1] == '+') {
-      uint32_t seg = 0; size_t i = 2;
-      while (i < k && p[i] >= '0' && p[i] <= '9') seg = seg * 10 + (p[i++] - '0');
-      uint32_t ligadoS = millis() / 1000;
-      if (i > 2 && i + 1 < k && p[i] == 's' && p[i + 1] == ']' && seg <= ligadoS) {
-        time_t t = ag - (ligadoS - seg); struct tm lt; localtime_r(&t, &lt);
-        char c[24];
-        int m = snprintf_P(c, sizeof c, PSTR("[%02d/%02d %02d:%02d:%02d]"), lt.tm_mday, lt.tm_mon + 1, lt.tm_hour,
-                           lt.tm_min, lt.tm_sec);
-        webEnviar(c, m);
-        p += i + 2; k -= i + 2;
-      }
-    }
-    webEnviar(p, k);
+    if (k <= TAM_CARIMBO) return;
+    uint32_t v; bool parede = carimboLer(p, v);
+    uint32_t ag = agoraParede(), ligadoS = millis() / 1000;
+    if (!parede && ag && v <= ligadoS) { v = ag - (ligadoS - v); parede = true; }
+    char h[20], c[24]; carimboTxt(v, parede, h, sizeof h);
+    webEnviar(c, snprintf_P(c, sizeof c, PSTR("[%s] "), h));
+    webEnviar(p + TAM_CARIMBO, k - TAM_CARIMBO);
   });
   webEnviar("", 0);
 }
@@ -3561,8 +3690,11 @@ static void apiBrilho() {
 static uint32_t rodizioLogMs = 0;          // 0.6.0: duração mudada, ainda não registrada
 static void registrarRodizio() {
   rodizioLogMs = 0;
-  registrarD("rodízio: Principal %u s%s, Gráficos %u s%s%s", durPrincipalS, ligaPrincipal ? "" : " (desligada)",
-             durGraficoS, ligaGrafico ? "" : " (desligados)", intercalar ? ", intercalados" : "");
+  if (!DIAG) return;
+  char p[16], g[16];
+  if (ligaPrincipal) snprintf_P(p, sizeof p, PSTR("%u s"), durPrincipalS); else strcpy_P(p, PSTR("desligada"));
+  if (ligaGrafico) snprintf_P(g, sizeof g, PSTR("%u s"), durGraficoS); else strcpy_P(g, PSTR("desligados"));
+  registrarD("rodízio: Principal %s, gráficos %s%s", p, g, ligaPrincipal && ligaGrafico && intercalar ? ", intercalados" : "");
 }
 static void registrarRodizioPendente() { if (rodizioLogMs) registrarRodizio(); }
 
@@ -4083,6 +4215,12 @@ static void iniciarWeb() {
 // ---------------------------------------------------------------------------
 // setup / loop
 // ---------------------------------------------------------------------------
+static void notarSinal(int32_t v) {
+  if (!DIAG) return;
+  if (stRssi.vazio() || v < stRssi.minv) { rssiMinT = agoraParede(); rssiMinMs = millis() | 1; }
+  stRssi.add(v);
+}
+
 // Amostras de 1 s: alimentação, heap, maior bloco, fragmentação e sinal. A leitura da
 // alimentação leva ~0,1 ms; 1 vez por segundo não atrapalha o Wi-Fi.
 static void amostrar() {
@@ -4096,7 +4234,7 @@ static void amostrar() {
   stFrag.add(f);                           // 0.6.5: P50
   if (f > fragMax || (f && !fragMaxMs)) { fragMaxT = agoraParede(); fragMaxMs = millis() | 1; }   // 0.6.5: hora do máximo
   if (f > fragMax) fragMax = f;
-  if (WiFi.status() == WL_CONNECTED) stRssi.add(WiFi.RSSI());
+  if (WiFi.status() == WL_CONNECTED) notarSinal(WiFi.RSSI());
 }
 
 static void apiZerar() {
@@ -4514,9 +4652,14 @@ void setup() {
   redesenhar = true;
 }
 
-// 0.6.9: volta do loop acima de 3 s vai ao log com o contexto e a rota da página (no máximo 1 por minuto)
+// 0.6.9: volta do loop acima de 3 s vai ao log com o contexto e a rota da página (no máximo 1 por minuto
+// e, se a causa é a rede, 1 por queda)
 static void __attribute__((noinline)) registrarVoltaLonga(uint32_t dt) {
+  bool rede = memVoltaAnterior & (MV_WS | MV_HIST);
+  if (!rede && webEnvioCortado && (memVoltaAnterior & MV_WEB)) return;   // o corte do envio já foi ao log
+  if (rede && voltaLongaFora) return;      // uma por queda da internet: a maior já fica no Diagnóstico
   if (voltaLongaLogMs && desde(voltaLongaLogMs) < 60000) return;
+  if (rede && wsFora) voltaLongaFora = true;
   voltaLongaLogMs = millis() | 1;
   char u[16], c[64]; tempo(dt, u, sizeof u); contextoTxt(memVoltaAnterior, c, sizeof c);
   registrarD("volta longa: %s (%s%s%s)", u, c, webRotaAnterior[0] ? "; " : "", webRotaAnterior);
