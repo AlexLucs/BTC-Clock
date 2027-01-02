@@ -11,7 +11,7 @@
 #   --testes       roda antes todos os testes automáticos (build/testes.sh; os mesmos do workflow)
 #   --gravar-md5   acrescenta ao firmware/md5_esperado.txt as linhas "X <md5>" e "Xdev <md5>" (se ainda não houver)
 #   --publicar     depois de tudo conferido, dispara o workflow no GitHub (precisa do gh: sudo apt install gh;
-#                  gh auth login). Só use depois do commit e push pelo GitHub Desktop.
+#                  gh auth login). Só use depois do commit e push (git push).
 #   --notas "txt"  notas da release (com --publicar)
 #   --repo <pasta> repositório (padrão: a pasta acima deste script)
 #
@@ -87,7 +87,7 @@ if [ $PAGINA = 1 ]; then
     ok "   pagina.h igual ao do repositório"
   else
     cp "$SK/pagina.h" "$REPO/firmware/BTC_Clock/pagina.h"
-    aviso "   pagina.h mudou: copiado para o repositório (aparece no GitHub Desktop)"
+    aviso "   pagina.h mudou: copiado para o repositório (aparece no git status)"
   fi
 fi
 
@@ -133,10 +133,10 @@ if [ $PUBLICAR = 1 ]; then
   command -v gh >/dev/null || erro "falta o gh: sudo apt install gh && gh auth login"
   G=(git -C "$REPO" -c safe.directory='*' -c core.filemode=false -c core.autocrlf=true -c core.safecrlf=false)
   "${G[@]}" diff --quiet HEAD -- firmware build .github \
-    || erro "há mudanças sem commit em firmware/, build/ ou .github/: faça commit e push no GitHub Desktop antes"
+    || erro "há mudanças sem commit em firmware/, build/ ou .github/: faça commit e push (git push) antes"
   "${G[@]}" fetch -q origin || aviso "   não consegui atualizar o origin; conferindo com o que já se sabe dele"
   [ "$("${G[@]}" rev-list --count '@{u}..HEAD' 2>/dev/null || echo 1)" = 0 ] \
-    || erro "há commit sem push: faça o Push origin no GitHub Desktop antes"
+    || erro "há commit sem push: rode git push antes"
   gh -R AlexLucs/BTC-Clock workflow run release.yml -f versao="$VER" -f notas="${NOTAS:-BTC Clock $VER}"
   ok "== workflow disparado; acompanhe com: gh -R AlexLucs/BTC-Clock run watch"
 fi
