@@ -439,13 +439,18 @@ static const char* regMaiorHost = "";
 #define N_HOSTS 12                         // 0.7.2: + github.com e o servidor de arquivos
 static const char* hostsNivel[N_HOSTS];
 static uint8_t  nivelHost[N_HOSTS], nHostsNivel = 0;
-static uint32_t ipHost[N_HOSTS];          // último IP que conectou (0 = nenhum)
+static uint32_t ipHost[N_HOSTS];          // último IP que respondeu como o próprio servidor (0 = nenhum)
 static uint8_t indiceHost(const char* h) {
   for (uint8_t i = 0; i < nHostsNivel; i++) if (hostsNivel[i] == h) return i;
   uint8_t i = nHostsNivel < N_HOSTS ? nHostsNivel++ : N_HOSTS - 1;
   hostsNivel[i] = h; nivelHost[i] = 0; ipHost[i] = 0;
   return i;
 }
+// Sem internet, o roteador atende no lugar do servidor, inclusive no TLS (o certificado não é conferido): o IP só
+// vale como reserva do DNS depois de uma resposta certa (101, 200, 206 ou redirecionamento do GitHub)
+static const char* ipNovoHost = nullptr;   // da última conexão TLS
+static uint32_t ipNovo = 0;
+static void guardarIp() { if (ipNovoHost) ipHost[indiceHost(ipNovoHost)] = ipNovo; }
 static uint8_t& nivelDe(const char* h) { return nivelHost[indiceHost(h)]; }
 static uint32_t conexoesTls = 0, handshakeMs = 0, handshakeHistMs = 0;
 static uint32_t heapAntesTls = 0, heapComTls = 0, blocoComTls = 0;
@@ -1423,6 +1428,8 @@ static void ajustarServidoresDns(bool forcar) {
 }
 
 // Uma consulta A a um servidor, por UDP, com prazo. Buffer de 512 B no heap só durante a consulta.
+// Um IP da rede local não é a Binance nem o GitHub: é o roteador sem internet. Fica em dnsLocal e vale como falha.
+static IPAddress dnsLocal;
 static bool consultarDns(const IPAddress& servidor, const char* host, IPAddress& ip) {
   uint8_t* b = (uint8_t*)malloc(512);
   if (!b) return false;
@@ -1441,8 +1448,9 @@ static bool consultarDns(const IPAddress& servidor, const char* host, IPAddress&
         if (lido > 0) dnsBytesRx += (unsigned)lido;
         uint8_t a[4]; uint32_t ttl;
         if (lido > 0 && u.remoteIP() == servidor && dnsLerResposta(b, (size_t)lido, id, a, &ttl)) {
-          ip = IPAddress(a[0], a[1], a[2], a[3]);
-          ok = true;
+          IPAddress r(a[0], a[1], a[2], a[3]);
+          ok = !dnsIpLocal(a);
+          if (ok) ip = r; else dnsLocal = r;
           break;
         }
       }
@@ -1479,12 +1487,18 @@ static bool resolverHost(const char* host, IPAddress& ip) {
     ip = IPAddress(ultimo);
     return true;
   }
+  dnsLocal = IPAddress();
   if (consultarDns(dnsPrincipal, host, ip)) {
     dnsPeloPrincipal++;
     dnsNoLog = 0;
   } else if (dnsRoteador.isSet() && dnsRoteador != dnsPrincipal && consultarDns(dnsRoteador, host, ip)) {
     dnsPeloRoteador++;
     if (dnsNovoNoLog(1)) registrarD("DNS: o principal não respondeu; usado o da rede");
+  } else if (dnsLocal.isSet()) {           // sem internet: nem tenta conectar; a próxima tentativa pergunta de novo
+    char b[16]; textoIp(dnsLocal, b, sizeof b);
+    dnsFalhas++;
+    erro("sem internet: DNS devolveu %s", b);
+    return false;
   } else {
     dnsPular = DNS_PULAR;
     if (!ultimo) {
@@ -1555,7 +1569,7 @@ static bool abrirTls(const char* host, uint16_t porta) {
       if (tlsAtu) atuHandshakeMs = hs;     // 0.7.2: GitHub fora das estatísticas da Binance
       else if (ehWs) { handshakeMs = hs; stHandshake.add((int32_t)hs); }
       else { handshakeHistMs = hs; stHandshakeHist.add((int32_t)hs); }
-      ipHost[indiceHost(host)] = (uint32_t)ip;   // reserva do DNS
+      ipNovoHost = host; ipNovo = (uint32_t)ip;   // vai para ipHost em guardarIp()
       heapComTls = ESP.getFreeHeap();
       blocoComTls = ESP.getMaxFreeBlockSize();
       conexoesTls++;
@@ -1666,6 +1680,7 @@ static bool httpGet(const char* host, const char* caminho, AoCorpo aoCorpo, void
     fechar = true;
     goto fim;
   }
+  guardarIp();
   {
     static char pedaco[128];
     if (chunked) {
@@ -2105,6 +2120,7 @@ static bool abrirWs() {
   if (tls.write((const uint8_t*)trabalho, n) != (size_t)n) { erro("WS: envio"); tls.stop(); return false; }
   uint32_t prazo = millis() + PRAZO_REDE_MS;
   if (!lerRespostaWs(prazo)) { tls.stop(); return false; }
+  guardarIp();
   leitorWs.aoQuadro = aoQuadroWs;
   leitorWs.reiniciar();
   wsAberto = true;
@@ -2321,6 +2337,7 @@ static bool atuRedirecionar(char* loc, const char*& host, const char*& aberto, c
   if (loc[0] == '/') { if (dest != loc) strlcpy(dest, loc, ATU_LOC_MAX); return true; }   // mesmo servidor
   char h[64]; const char* c;
   if (!urlDividir(loc, h, sizeof h, &c)) return atuErroP(PSTR("Location inválido"));
+  guardarIp();                             // antes de ghHostB mudar
   if (!strcmp(h, GH_HOST)) host = GH_HOST;
   else {
     if (strcmp(h, ghHostB)) {              // outro servidor de arquivos: zera o nível e o último IP dele
@@ -2372,6 +2389,7 @@ static bool atuBuscar(char* loc, char* corpo, size_t& nCorpo) {
     if (st == 404) return atuErroP(atuAlvoEst ? PSTR("nenhuma versão publicada na Estável (release latest)")
                                               : PSTR("nenhuma versão publicada no Desenvolvimento (release teste)"));
     if (st != 200) return atuErroP(PSTR("HTTP %d de %s"), st, host);
+    guardarIp();
     if (chunked || tam <= 0 || tam > ATU_MAX_MANIFESTO) return atuErroP(PSTR("manifesto com tamanho inválido (%ld B)"), tam);
     if (!lerBytes(corpo, (size_t)tam, prazo)) return atuErroP(PSTR("manifesto incompleto"));
     nCorpo = (size_t)tam;
@@ -4062,11 +4080,18 @@ static void apiDns() {
   } else if (v.length() && (!novo.fromString(v) || !dnsUtil(novo))) { responder(400, "IP inválido (ex.: 9.9.9.9)"); return; }
   if (WiFi.status() != WL_CONNECTED) { responder(409, "sem Wi-Fi: não dá para testar o DNS agora"); return; }
   IPAddress r;
+  dnsLocal = IPAddress();
   uint32_t t0 = millis();
   bool ok = consultarDns(novo, HOSTS_HIST[0], r);
   uint32_t ms = millis() - t0;
   char a[16], b[16], m[120];
   textoIp(novo, a, sizeof a);
+  if (!ok && dnsLocal.isSet()) {
+    textoIp(dnsLocal, b, sizeof b);
+    snprintf_P(m, sizeof m, PSTR("sem internet? %s devolveu um IP da rede local (%s): mantido o anterior"), a, b);
+    server.send(502, F("text/plain; charset=utf-8"), m);
+    return;
+  }
   if (!ok) {
     registrarD("DNS: %s não respondeu; mantido o anterior", a);
     snprintf_P(m, sizeof m, PSTR("%s não respondeu em %u,%u s: mantido o anterior"), a, DNS_PRAZO_MS / 1000, DNS_PRAZO_MS % 1000 / 100);
@@ -4339,6 +4364,7 @@ static int atuPedaco(const char*& host, const char*& aberto, char* cam, char* lo
       return -1;
     }
     if (st != 206) { tls.stop(); aberto = nullptr; atuErroP(PSTR("HTTP %d de %s (esperado 206)"), st, host); return 0; }
+    guardarIp();
     if (chunked || tam != (long)len || rIni != (long)ini) {
       tls.stop(); aberto = nullptr;
       atuErroP(PSTR("pedaço diferente do pedido (%ld B em %ld; pedido %u B em %lu)"), tam, rIni, (unsigned)len, (unsigned long)ini);

@@ -16,6 +16,7 @@ partes = ["// Gerado por extrair_queda.py a partir do BTC_Clock.ino. Não editar
           func("static uint32_t carimboAgora("), func("static void carimboTxt("), func("static void carimbo("), func("static void registrarP("),
           func("static void contextoTxt(").replace('"%S"', '"%s"'),   # no PC, %S é texto largo
           func("static void erroP("), func("static void duracao(uint32_t s, char* out, size_t n) {"),
+          trecho("static const char* ipNovoHost", "static uint8_t& nivelDe("),
           trecho("#define DNS_PULAR", "\n\n") + "\n",
           trecho("static uint8_t dnsNoLog", "// ----"),
           func("static int statusHttp("), func("static int lerLinha("),

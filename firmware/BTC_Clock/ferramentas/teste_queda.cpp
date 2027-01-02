@@ -47,11 +47,15 @@ struct IPAddress { uint32_t v = 0; IPAddress(uint32_t x = 0) : v(x) {} bool isSe
                    operator uint32_t() const { return v; } };
 static IPAddress dnsPrincipal(9), dnsRoteador(1); static bool okPrincipal = true, okRoteador = false;
 static uint32_t ipHost[4] = {0, 0, 0, 0}; static uint8_t indiceHost(const char*) { return 0; }
+static IPAddress dnsLocal; static bool localPrincipal = false, localRoteador = false;   // responde com o IP do roteador
+static void textoIp(const IPAddress&, char* b, size_t n) { snprintf(b, n, "192.168.101.1"); }
 static uint32_t dnsPeloPrincipal, dnsPeloRoteador, dnsPeloUltimoIp, dnsFalhas, dnsUltimoMs;
 static Estat<40> stDns(2, 0); static Estat<36> stRssi(-100, 2);
 static int consultas = 0;
 static bool consultarDns(const IPAddress& s, const char*, IPAddress& ip) {
-  consultas++; ip = 5; bool ok = s.v == 9 ? okPrincipal : okRoteador; ms_ += ok ? 50 : 1500; return ok; }
+  consultas++;
+  if (s.v == 9 ? localPrincipal : localRoteador) { dnsLocal = 77; ms_ += 50; return false; }
+  bool ok = s.v == 9 ? okPrincipal : okRoteador; if (ok) ip = 5; ms_ += ok ? 50 : 1500; return ok; }
 static bool silencioPausado, wsAberto; static uint8_t histFalhasSeguidas; static uint32_t proximoHistMs;
 static void marcarHistorico() {}
 static uint32_t wsDesdeMs, wsMaiorConexaoS, wsQuedas, wsProximaMs, wsTentativas, wsConexoes;
@@ -148,6 +152,21 @@ int main() {
   okPrincipal = false; custo(); conectar();
   confere(custo() == 3000, "depois da volta do WebSocket consulta sempre");
   ipHost[0] = 0; confere(custo() == 3000 && consultas == 2, "sem IP conhecido, consulta mesmo na queda");
+  ipHost[0] = 7; dnsPular = 0;
+
+  puts("-- roteador sem internet devolve o próprio IP");
+  auto tenta = [&]() { uint32_t t = millis(); consultas = 0; bool r = resolverHost(DS, ip); confere(!r && consultas == 2 && millis() - t == 1550, "falha na hora, sem conectar e perguntando aos dois"); };
+  ms_ += 3600000; quedaWs("conexão fechada", QuedaWs::FALHA); limpar(); stDns.zerar(); ip = 3; dnsFalhas = 0;
+  localRoteador = true; for (int i = 0; i < 3; i++) { tenta(); wsNaoConectou(); }
+  confere(ip.v == 3 && ipHost[0] == 7 && !dnsPular && dnsFalhas == 3 && !stDns.n, "o último IP bom fica; conta como falha");
+  okPrincipal = true; confere(custo() == 50 && ip.v == 5, "a internet voltou: a 1ª consulta já resolve");
+  limpar(); ms_ += 60000; conectar();
+  confere(log_().find("3 falhas (última: sem internet: DNS devolveu 192.168.101.1)\n") != std::string::npos, "a causa inteira no log");
+  okPrincipal = false; localPrincipal = true; localRoteador = false; okRoteador = true;
+  confere(resolverHost(DS, ip) && ip.v == 5, "só o principal devolve IP local: vale o outro");
+  localPrincipal = okRoteador = false; resolverHost(DS, ip);
+  confere(ip.v == 7 && dnsPular == DNS_PULAR, "nenhum responde: último IP, como antes");
+  ipNovoHost = DS; ipNovo = 99; confere(ipHost[0] == 7, "conectar não troca o último IP"); guardarIp(); confere(ipHost[0] == 99, "só a resposta certa troca");
   ipHost[0] = 7; dnsPular = 0;
 
   puts("-- DNS: tempo só das respostas");

@@ -67,3 +67,9 @@ bool dnsLerResposta(const uint8_t* b, size_t n, uint16_t id, uint8_t ip[4], uint
   }
   return false;
 }
+
+bool dnsIpLocal(const uint8_t ip[4]) {
+  uint8_t a = ip[0], b = ip[1];
+  return a == 0 || a == 10 || a == 127 || a >= 224 || (a == 192 && b == 168) || (a == 172 && (b & 0xF0) == 16) ||
+         (a == 169 && b == 254) || (a == 100 && (b & 0xC0) == 64);
+}

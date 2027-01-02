@@ -61,8 +61,10 @@ static const char GH_TESTE_P[] = "/AlexLucs/BTC-Clock/releases/download/teste/";
 static const std::string EST = std::string(GH_ESTAVEL_P) + "manifest.txt";
 static bool atuAlvoEst = true;
 static uint32_t ipHost[12]; static uint8_t nivelHost[12];
+static std::string ipsBons; static void guardarIp();   // servidores cuja resposta confirmou o IP
 static uint8_t indiceHost(const char*) { return 0; }
 static std::map<std::string, int> conexoes;
+static void guardarIp() { if (ipsBons.find(tls.host) == std::string::npos) ipsBons += std::string(tls.host) + " "; }
 static bool abrirTls(const char* host, uint16_t) { tls.stop(); tls.aberto = true; tls.host = host; conexoes[host]++; return true; }
 #include "_verificacao.h"
 
@@ -119,6 +121,8 @@ int main() {
   { bool r = rodar([](const std::string&, const std::string&) -> std::string {
       return "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nabcde\r\n0\r\n\r\n"; }, c);
     ok(!r && strstr(atuErro, "tamanho inválido"), "resposta chunked: recusada"); }
+  { ipsBons.clear(); rodar([](const std::string&, const std::string&) -> std::string { return cabGrande(307, "http://192.168.101.1/html/redirect.html"); }, c);
+    ok(ipsBons.empty(), "página do roteador no lugar do GitHub: o IP não fica como reserva"); }
   { bool r = rodar([](const std::string&, const std::string&) -> std::string { return cabGrande(302, "http://github.com/x"); }, c);
     ok(!r && strstr(atuErro, "Location inválido"), "Location em http (sem TLS): recusado"); }
   { bool r = rodar([](const std::string&, const std::string&) -> std::string { return cabGrande(302, ""); }, c);
