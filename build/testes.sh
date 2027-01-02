@@ -18,7 +18,7 @@ if [ ! -f "$BEARSSL/build/libbearssl.a" ]; then
   rm -rf "$BEARSSL"
   git clone -q https://github.com/earlephilhower/bearssl-esp8266.git "$BEARSSL"
   git -C "$BEARSSL" checkout -q "$BEARSSL_COMMIT"
-  make -C "$BEARSSL" CONF=Unix lib >/dev/null 2>&1 || { echo "a BearSSL não compilou"; exit 1; }
+  make -j"$(nproc)" -C "$BEARSSL" CONF=Unix lib >/dev/null 2>&1 || { echo "a BearSSL não compilou"; exit 1; }
 fi
 
 rm -rf "$T/copia"; mkdir -p "$T/copia"
