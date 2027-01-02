@@ -67,6 +67,12 @@ int main() {
   // 0.0.0.0 como primeiro A (bloqueio)
   V bl = r; size_t a1 = r.size() - 16 - 4; bl[a1] = 0; bl[a1 + 1] = 0; bl[a1 + 2] = 0; bl[a1 + 3] = 0;
   ok(!dnsLerResposta(bl.data(), bl.size(), 0x1234, ip, &ttl), "0.0.0.0 (bloqueio) recusado");
+  const uint8_t locais[][4] = {{192,168,101,1},{10,0,0,1},{172,16,0,1},{172,31,255,1},{127,0,0,1},{169,254,1,1},{100,64,0,1},{100,127,9,9},{224,0,0,1},{255,255,255,255},{0,1,2,3}};
+  const uint8_t publicos[][4] = {{57,180,91,80},{108,138,7,44},{172,15,0,1},{172,32,0,1},{192,167,1,1},{192,169,1,1},{100,63,0,1},{100,128,0,1},{169,253,1,1},{11,0,0,1},{223,1,1,1},{140,82,112,3}};
+  bool certo = true;
+  for (auto& x : locais) certo &= dnsIpLocal(x);
+  for (auto& x : publicos) certo &= !dnsIpLocal(x);
+  ok(certo, "IP da rede local reconhecido; os vizinhos públicos, não");
   // tudo aleatório: nunca trava nem lê fora
   unsigned s = 1;
   for (int i = 0; i < 200000; i++) { uint8_t x[64]; for (auto& c : x) { s = s * 1103515245 + 12345; c = s >> 16; }

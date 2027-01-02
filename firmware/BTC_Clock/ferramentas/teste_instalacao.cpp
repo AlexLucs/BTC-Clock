@@ -86,8 +86,10 @@ static bool tlsAtu = false;
 static bool atuAlvoEst = true, atuTrocaVar = false;   // 0.8.0: Estável por padrão no teste
 static const char GH_HOST[] = "github.com";
 static uint32_t ipHost[12]; static uint8_t nivelHost[12];
+static std::string ipsBons; static void guardarIp();   // servidores cuja resposta confirmou o IP
 static uint8_t indiceHost(const char*) { return 0; }
 static int conexoes = 0, falharAbertura = 0;
+static void guardarIp() { if (ipsBons.find(tls.host) == std::string::npos) ipsBons += std::string(tls.host) + " "; }
 static bool abrirTls(const char* host, uint16_t) { tls.stop(); if (falharAbertura > 0) { falharAbertura--; return false; }
   tls.aberto = true; tls.host = host; conexoes++; return true; }
 static Manifesto atuM;

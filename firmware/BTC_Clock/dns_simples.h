@@ -15,3 +15,7 @@ size_t dnsMontarConsulta(uint8_t* b, size_t cap, uint16_t id, const char* host);
 // Lê a resposta: confere id, resposta (QR), código 0 e devolve o primeiro registro A (segue CNAMEs,
 // que vêm antes na seção de respostas). Nomes comprimidos aceitos. false se não houver A válido.
 bool dnsLerResposta(const uint8_t* b, size_t n, uint16_t id, uint8_t ip[4], uint32_t* ttl);
+
+// IP que nenhum servidor da internet usa (rede local, do provedor, do próprio aparelho, multicast): é o que um
+// roteador sem internet devolve para levar o navegador à página dele.
+bool dnsIpLocal(const uint8_t ip[4]);

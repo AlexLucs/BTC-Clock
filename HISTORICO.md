@@ -2,6 +2,11 @@
 
 Da versão mais nova para a mais antiga. Até a 0.8.7 estas notas ficavam no começo do `BTC_Clock.ino`.
 
+## Próxima versão (ainda não lançada)
+
+- Queda da internet: quando o roteador devolve um IP da rede local no lugar do servidor, o relógio não tenta mais conectar a ele. "Último erro" e a volta no log dizem "sem internet: DNS devolveu 192.168.x.x".
+- Último IP (a reserva do DNS): só é guardado depois de uma resposta certa da Binance ou do GitHub; antes bastava a conexão abrir, e o roteador sem internet também abre.
+
 ## 0.8.9
 
 - Ícone do relógio na aba do navegador, na página principal e na /update. É um desenho SVG dentro do próprio HTML: sem arquivo, rota nem pedido a mais.
