@@ -67,7 +67,7 @@ O relógio alterna entre as telas escolhidas. Somando a Principal e os gráficos
 - **Ordem:** *Principal, depois os gráficos* (todos os pares da Principal e depois os gráficos) ou *Cada par com os gráficos dele* (BTC → gráfico do BTC → ETH → gráfico do ETH…).
 - **Sequência:** prévia de como fica o rodízio.
 
-Um par escolhido em **Outro…** é conferido na Binance pelo navegador antes de ser aceito. Pares cotados em dólar aparecem com **US$**; preços abaixo de 10.000 aparecem com pelo menos 2 casas decimais (ex.: 3.123,44 ou 12,346).
+Um par escolhido em **Outro…** é conferido na Binance pelo navegador antes de ser aceito e fica nos *Recentes* do menu. **Editar lista…** (no fim do menu) escolhe os pares que aparecem nele; a lista e os recentes ficam guardados no navegador, não no relógio. **Pares da Binance** mostra todos os pares em negociação, com busca. Pares cotados em dólar aparecem com **US$**; preços abaixo de 10.000 aparecem com pelo menos 2 casas decimais (ex.: 3.123,44 ou 12,346).
 
 Se a Binance ficar mais de 2 min sem responder, o painel fica âmbar e os números em cinza até a cotação voltar.
 
@@ -128,7 +128,6 @@ Em **Sistema → Atualizar firmware** (`http://<IP>/update`), escolha o `.bin` d
 ## Se algo der errado
 
 - **Modo seguro:** se o firmware travar 3 vezes seguidas logo na partida, o relógio abre uma página mínima com *Atualizar firmware*, log e reiniciar, para gravar outra versão.
-- **Atualizador (`SDP_Atualizador`):** firmware mínimo que só serve para gravar outro firmware. Use sempre a versão mais recente.
 - **Adaptador USB-TTL (3,3 V):** último recurso, se nada responder. A porta USB do relógio só fornece energia; é preciso abrir o aparelho e ligar o adaptador nos pads TX, RX, GND e 3,3 V, com o GPIO0 no GND ao energizar.
 
 ## Licença
